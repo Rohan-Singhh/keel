@@ -72,7 +72,9 @@ func (w *waker) wakeAll() {
 }
 
 // follow wakes waiters for every applied change that can make a job
-// available now: a new job, a retry, a requeue. Lease expiry and delays are
+// available now: a new job, a retry, a requeue, or a job that Apply
+// created as a side effect (a workflow's next step or undo job, listed in
+// Result.Created). Lease expiry and delays are
 // time, not events; waiters sleep until the next ready time for those. Runs
 // until the subscription is closed.
 func (w *waker) follow(changes <-chan store.Change) {
@@ -87,6 +89,9 @@ func (w *waker) follow(changes <-chan store.Change) {
 		switch c.Event.Type {
 		case store.EventJobSubmitted, store.EventJobNacked, store.EventJobRequeued:
 			w.wake(c.Result.Job.Queue)
+		}
+		for _, j := range c.Result.Created {
+			w.wake(j.Queue)
 		}
 	}
 }

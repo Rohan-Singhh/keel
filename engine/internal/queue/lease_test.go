@@ -191,3 +191,35 @@ func TestWakerKeepsQueueWhileSomeoneWaits(t *testing.T) {
 		t.Fatal("remaining waiter was not woken")
 	}
 }
+
+// A workflow's next step job is created inside the Apply of the previous
+// step's ack, not by a submit. A worker long-polling the next step's queue
+// must still wake for it.
+func TestLongPollWakesForNextWorkflowStep(t *testing.T) {
+	svc, st := newTestService(t, nil)
+	_, err := st.Commit(store.Event{
+		Type: store.EventWorkflowStarted, ID: "W", At: time.Now().UnixMilli(), Name: "order",
+		Steps: []store.StepDef{{Kind: store.StepTask, Name: "a", Queue: "first"}, {Kind: store.StepTask, Name: "b", Queue: "second"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan []store.Job, 1)
+	go func() {
+		jobs, _ := svc.Lease(context.Background(), LeaseRequest{Queue: "second", Worker: "w2", WaitMs: 10000})
+		got <- jobs
+	}()
+	time.Sleep(50 * time.Millisecond)
+	first := mustLease(t, svc, LeaseRequest{Queue: "first", Worker: "w1"})
+	if _, err := svc.Ack(first[0].ID, first[0].Attempt, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case jobs := <-got:
+		if len(jobs) != 1 || jobs[0].ID != "W-s1" {
+			t.Fatalf("long poll got %+v", jobs)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("long poll did not wake for the next step's job")
+	}
+}
