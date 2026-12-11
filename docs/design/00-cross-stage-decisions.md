@@ -45,9 +45,9 @@ Endpoints are exactly PRD section 5.5. Additions:
 
 - A workflow is a **declared list of steps** sent with `POST /v1/workflows` (no code replay). Step kinds: `task` (`name`, `queue`, `max_attempts`, optional `compensate_queue`) and `sleep` (`ms`).
 - Each `task` step runs as a normal job in its queue. Its idempotency key is `<workflow_id>:<step_index>`.
-- **Advancing happens inside Apply.** When the ack of a step's job is applied, the same Apply marks the step done, stores the step result, and creates the next step's job (input = previous result merged with workflow input). Replay does exactly the same.
+- **Advancing happens inside Apply.** When the ack of a step's job is applied, the same Apply marks the step done, stores the step result, and creates the next step's job (input = the previous step's input merged with its result, so the workflow input and every earlier result are carried along). Replay does exactly the same. (Changed in stage 3 from "previous result merged with workflow input": with that rule a step could not see results from two steps back, and an undo job could not see what it undoes.)
 - **Durable timers:** a `sleep` step creates a timer with `fire_at`. Each leader runs a ticker that commits a `timers_fire {at}` event when a timer is due; Apply fires every timer with `fire_at <= at`. Timers survive restart and failover because they live in state.
-- A step that goes `dead` fails the workflow. If completed steps have `compensate_queue`, compensation jobs are created in reverse order (P1).
+- A step that goes `dead` fails the workflow. If completed steps have `compensate_queue`, compensation jobs are created in reverse order (P1), one at a time: the next older one when the previous is acked. If an undo job itself dies, the workflow is `failed` and compensation stops.
 - Workflow statuses: `running`, `completed`, `failed`, `compensating`, `compensated`.
 
 ## 6. Cluster (stage 5)
