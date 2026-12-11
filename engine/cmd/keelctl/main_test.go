@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -69,5 +70,24 @@ func TestServerErrorsBecomeErrors(t *testing.T) {
 	}
 	if err := run([]string{"submit", "-addr", addr, "q", "{bad"}, &bytes.Buffer{}); err == nil {
 		t.Fatal("bad payload accepted")
+	}
+}
+
+// keelctl recover times store.Open (read, check and apply every record)
+// and reports how many records it replayed.
+func TestRecoverReportsRecordsReplayed(t *testing.T) {
+	dir := t.TempDir()
+	if err := run([]string{"bench", dir, "-n", "300", "-writers", "4", "-nosync"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run([]string{"recover", dir}, &out); err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	if !strings.Contains(out.String(), "records  300\n") || !strings.Contains(out.String(), "records/s") {
+		t.Fatalf("output:\n%s", out.String())
+	}
+	if err := run([]string{"recover", filepath.Join(dir, "missing")}, &bytes.Buffer{}); err == nil {
+		t.Fatal("recover of a directory with no log should fail")
 	}
 }

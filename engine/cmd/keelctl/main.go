@@ -3,6 +3,7 @@
 //
 //	keelctl log dump <dir>
 //	keelctl bench <dir> [-n 20000] [-writers 64] [-nosync]
+//	keelctl recover <dir>
 //	keelctl submit [-addr URL] [-key K] [-max-attempts N] [-delay D] <queue> <payload-json>
 //	keelctl status [-addr URL] [<job-id>]
 //
@@ -28,6 +29,7 @@ import (
 const usage = `usage:
   keelctl log dump <dir>
   keelctl bench <dir> [-n 20000] [-writers 64] [-nosync]
+  keelctl recover <dir>
   keelctl submit [-addr URL] [-key K] [-max-attempts N] [-delay D] <queue> <payload-json>
   keelctl status [-addr URL] [<job-id>]`
 
@@ -44,6 +46,8 @@ func run(args []string, out io.Writer) error {
 		return dump(args[2], out)
 	case len(args) >= 2 && args[0] == "bench":
 		return bench(args[1], args[2:], out)
+	case len(args) == 2 && args[0] == "recover":
+		return recoverTime(args[1], out)
 	case len(args) >= 1 && args[0] == "submit":
 		return submit(args[1:], out)
 	case len(args) >= 1 && args[0] == "status":
@@ -120,5 +124,35 @@ func bench(dir string, args []string, out io.Writer) error {
 
 	fmt.Fprintf(out, "jobs     %d\nwriters  %d\nsync     %v\nseconds  %.3f\njobs/s   %.0f\n",
 		*n, *writers, !*noSync, elapsed.Seconds(), float64(*n)/elapsed.Seconds())
+	return nil
+}
+
+// recoverTime opens the store in dir the way keeld does at start (read
+// every record, check its length and checksum, apply it) and prints how
+// long that took. The PRD target is 1,000,000 records in under 5 s.
+func recoverTime(dir string, out io.Writer) error {
+	walDir := filepath.Join(dir, "wal")
+	entries, err := os.ReadDir(walDir)
+	if err != nil {
+		return fmt.Errorf("no log at %s: %w", walDir, err)
+	}
+	var bytes int64
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && !e.IsDir() {
+			bytes += info.Size()
+		}
+	}
+	start := time.Now()
+	s, err := store.Open(dir, store.Options{})
+	if err != nil {
+		return err
+	}
+	elapsed := time.Since(start)
+	n := s.Applied()
+	if err := s.Close(); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "records  %d\nlog MB   %.1f\nseconds  %.3f\nrecords/s %.0f\n",
+		n, float64(bytes)/(1<<20), elapsed.Seconds(), float64(n)/elapsed.Seconds())
 	return nil
 }
