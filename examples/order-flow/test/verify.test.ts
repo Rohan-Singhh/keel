@@ -63,8 +63,23 @@ describe("tally", () => {
     expect(r).toMatchObject({ completed: 0, duplicated: 2, extraEffects: 1, lost: 0 });
   });
 
-  it("requires a compensated order to have no reserve, email or courier effect", () => {
-    const effects = eff("b", "charge", "refund", "email");
+  // Review fix (stage 4): reserve and email have no undo. A step that did
+  // its effect and then lost every lease goes dead, and the order is
+  // compensated with that effect still recorded. That is a legitimate end.
+  it("accepts a compensated order whose later steps did their effect before failing", () => {
+    const effects = eff("b", "charge", "reserve", "email", "refund");
+    const r = tally([order("b")], new Map([["w-b", done("compensated", 4)]]), { ...noEffects, effects });
+    expect(r).toMatchObject({ compensated: 1, duplicated: 0, extraEffects: 0, lost: 0 });
+  });
+
+  it("still counts a step effect twice on a compensated order as a duplicate", () => {
+    const effects = eff("b", "charge", "reserve", "reserve", "refund");
+    const r = tally([order("b")], new Map([["w-b", done("compensated")]]), { ...noEffects, effects });
+    expect(r).toMatchObject({ compensated: 0, duplicated: 1, extraEffects: 1, lost: 0 });
+  });
+
+  it("still requires exactly one refund for a charged, compensated order", () => {
+    const effects = eff("b", "charge", "reserve", "refund", "refund");
     const r = tally([order("b")], new Map([["w-b", done("compensated")]]), { ...noEffects, effects });
     expect(r).toMatchObject({ compensated: 0, duplicated: 1, extraEffects: 1 });
   });

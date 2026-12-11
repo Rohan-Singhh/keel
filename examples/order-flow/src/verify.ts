@@ -13,7 +13,9 @@ export interface VerifyReport {
   completed: number;
   /**
    * Workflow compensated, and exactly: charge and refund once each, or
-   * neither (the charge never happened, so there was nothing to refund).
+   * neither (the charge never happened, so there was nothing to refund);
+   * reserve, email and courier at most once each (steps without an undo
+   * may have done their effect before failing for good).
    */
   compensated: number;
   /** Submitted orders that did not end well: the sum of the four counts below. */
@@ -49,18 +51,32 @@ export function summarize(w: Workflow): WorkflowSummary {
   return { status: w.status, lease_expired: w.history.filter((h) => h.kind === "lease_expired").length };
 }
 
+/** How many times one effect may appear for an order: at least min, at most max. */
+interface Range {
+  min: number;
+  max: number;
+}
+
 /**
- * The effect counts a finished order must have, exactly (effect name to how
- * many times), or undefined while it is not finished. A compensated order
- * with neither a charge nor a refund is fine: its charge step failed before
- * charging, so the refund found nothing to undo. Once either is there, both
- * must be.
+ * The effect counts a finished order may have (effect name to range), or
+ * undefined while it is not finished.
+ *
+ * - completed: each of the four effects exactly once.
+ * - compensated: charge and refund exactly once each, or neither (the
+ *   charge step failed before charging, so the refund found nothing to
+ *   undo). Reserve, email and courier at most once each: those steps have
+ *   no undo, and a step that recorded its effect and then lost every lease
+ *   goes dead and starts compensation with its effect still in the file.
+ *   (Review fix, stage 4: requiring zero of them was a false alarm.)
  */
-function expectedCounts(status: string, have: Map<string, number>): Record<string, number> | undefined {
-  const once = (names: readonly string[]) => Object.fromEntries(names.map((n) => [n, 1]));
-  if (status === "completed") return once(EXPECTED_EFFECTS.completed);
-  if (status === "compensated") return have.has("charge") || have.has("refund") ? once(EXPECTED_EFFECTS.compensated) : {};
-  return undefined;
+function expectedCounts(status: string, have: Map<string, number>): Record<string, Range> | undefined {
+  const exactly = (n: number): Range => ({ min: n, max: n });
+  if (status === "completed") return Object.fromEntries(EXPECTED_EFFECTS.completed.map((n) => [n, exactly(1)]));
+  if (status !== "compensated") return undefined;
+  const charged = have.has("charge") || have.has("refund");
+  const want: Record<string, Range> = Object.fromEntries(EXPECTED_EFFECTS.compensated.map((n) => [n, exactly(charged ? 1 : 0)]));
+  for (const n of EXPECTED_EFFECTS.completed) want[n] ??= { min: 0, max: 1 };
+  return want;
 }
 
 /** Pure arithmetic over orders, workflow summaries and the effects file. */
@@ -116,8 +132,8 @@ export function tally(
 
     let missing = 0;
     let extra = 0;
-    for (const [name, n] of Object.entries(want)) if ((have.get(name) ?? 0) < n) missing++;
-    for (const [name, n] of have) extra += Math.max(0, n - (want[name] ?? 0));
+    for (const [name, range] of Object.entries(want)) if ((have.get(name) ?? 0) < range.min) missing++;
+    for (const [name, n] of have) extra += Math.max(0, n - (want[name]?.max ?? 0));
     r.duplicated += extra;
     if (missing > 0) r.missingEffects++;
     else if (extra > 0) r.extraEffects++;
