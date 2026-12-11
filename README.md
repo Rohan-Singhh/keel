@@ -12,12 +12,12 @@ Keel is a learning project. It is not meant for production use. See [docs/LIMITS
 |---|---|---|
 | 1 | Write-ahead log and crash recovery | Done |
 | 2 | Queue: leases, retries, dead letter, idempotency keys; HTTP API; TypeScript SDK | Done |
-| 3 | Workflows | Next |
-| 4 | Control room | Planned |
+| 3 | Workflows: declared steps, durable timers, compensation; order demo app with a checker | Done |
+| 4 | Control room | Next |
 | 5 | Three-node cluster with Raft | Planned |
 | 6 | Chaos run, checker, benchmarks | Planned |
 
-Full plan: [docs/PRD.md](docs/PRD.md). Reading guides: [stage 1, the log](docs/tour/01-log-and-recovery.md), [stage 2, the queue](docs/tour/02-queue.md). What Keel does not do: [docs/LIMITS.md](docs/LIMITS.md).
+Full plan: [docs/PRD.md](docs/PRD.md). Reading guides: [stage 1, the log](docs/tour/01-log-and-recovery.md), [stage 2, the queue](docs/tour/02-queue.md), [stage 3, workflows](docs/tour/03-workflows.md). What Keel does not do: [docs/LIMITS.md](docs/LIMITS.md).
 
 Delivery is **at-least-once**. A job can run twice if a worker dies after doing the work but before acking it. Every delivery carries an idempotency key; a handler that uses it makes the effect happen once (at-least-once + idempotency = effectively-once).
 
@@ -27,7 +27,7 @@ Needs Go 1.27 or newer.
 
 ```sh
 cd engine
-go test ./...                                   # 83 tests, includes the crash test
+go test ./...                                   # 114 tests, includes the crash test
 go run ./cmd/keeld -data ../data/node1          # prints: keeld listening on http://127.0.0.1:7070
 ```
 
@@ -42,9 +42,9 @@ curl -N http://127.0.0.1:7070/v1/events         # every applied event, live
 go run ./cmd/keelctl log dump ../data/node1     # the log itself, one JSON event per line
 ```
 
-The HTTP API (PRD 5.5) is described in [docs/design/02-queue.md](docs/design/02-queue.md): `POST /v1/jobs`, `GET /v1/jobs/{id}`, `POST /v1/queues/{queue}/lease` (long poll with `wait_ms`), `POST /v1/jobs/{id}/ack|nack|heartbeat|requeue`, `GET /v1/queues/{queue}/dead`, `GET /v1/stats`, `GET /v1/events`, `GET /v1/cluster`. Errors are `{"error": "...", "code": "..."}`.
+The HTTP API (PRD 5.5) is described in [docs/design/02-queue.md](docs/design/02-queue.md): `POST /v1/jobs`, `GET /v1/jobs/{id}`, `POST /v1/queues/{queue}/lease` (long poll with `wait_ms`), `POST /v1/jobs/{id}/ack|nack|heartbeat|requeue`, `GET /v1/queues/{queue}/dead`, `GET /v1/stats`, `GET /v1/events`, `GET /v1/cluster`. Workflows ([docs/design/03-workflows.md](docs/design/03-workflows.md)): `POST /v1/workflows`, `GET /v1/workflows/{id}`. Errors are `{"error": "...", "code": "..."}`.
 
-`keeld` flags: `-addr` (default `127.0.0.1:7070`; port `0` picks a free one), `-data`, `-id`, `-retry-base` (1s), `-retry-cap` (5m), `-nosync` (tests only, not durable).
+`keeld` flags: `-addr` (default `127.0.0.1:7070`; port `0` picks a free one), `-data`, `-id`, `-retry-base` (1s), `-retry-cap` (5m), `-timer-tick` (100ms: how late a sleep may fire), `-nosync` (tests only, not durable).
 
 ## Use the TypeScript SDK
 
@@ -52,7 +52,7 @@ Needs Node 24. The SDK lives in `sdk-ts/` as an npm workspace (`@keel/sdk`); it 
 
 ```sh
 npm install
-npm test -w sdk-ts        # builds keeld with go build, runs it on a free port, 11 tests
+npm test -w sdk-ts        # builds keeld with go build, runs it on a free port, 24 tests
 ```
 
 ```ts
@@ -75,9 +75,52 @@ worker.start();
 
 The worker leases jobs (long poll), heartbeats every `leaseMs / 3`, acks what the handler returns and nacks what it throws. After `maxAttempts` failures the job moves to the dead-letter list (`client.dead(queue)`, `client.requeue(id)`).
 
+### Workflows
+
+A workflow is a declared list of steps. Each `task` step runs as an ordinary job in its queue; a `sleep` step is a timer that survives restarts. Each step receives the workflow input merged with every earlier step's result. If a step fails for good, the undo jobs of earlier steps run, newest first.
+
+```ts
+import { defineWorkflow } from "@keel/sdk";
+
+const order = defineWorkflow("order", [
+  { kind: "task", name: "charge", queue: "order.charge", compensateQueue: "order.refund" },
+  { kind: "sleep", ms: 60_000 },
+  { kind: "task", name: "email", queue: "order.email" },
+]);
+
+const { workflow } = await client.startWorkflow(order, { orderId: "o-42" }, { idempotencyKey: "o-42" });
+const now = await client.getWorkflow(workflow.id); // status, steps, full history
+```
+
+Workers need nothing new: a step's job is a job, and its `idempotencyKey` is `<workflow id>:<step index>`.
+
+## Run the order demo
+
+`examples/order-flow` is a small shop: one **Place order** button, and each order runs charge â†’ reserve stock â†’ email â†’ book courier as a Keel workflow (the charge is refunded if reserving fails). Workers record every side effect in an append-only effects file keyed by idempotency key; a checker compares orders, workflows and effects.
+
+```sh
+npm install
+npm run build -w @keel/order-flow                     # builds the SDK and the app
+cd engine && go run ./cmd/keeld -data ../data/node1   # terminal 1
+npm run app -w @keel/order-flow                       # terminal 2: http://127.0.0.1:3000
+npm run workers -w @keel/order-flow                   # terminal 3
+```
+
+Open http://127.0.0.1:3000 and place orders (tick "Simulate out of stock" to see a refund). Kill the workers (Ctrl-C) mid-order and start them again: orders carry on from their current step. The load API, which the stage 4 dashboard will call:
+
+```sh
+curl -X POST localhost:3000/load/start -d '{"total":200,"perSecond":20}'
+curl localhost:3000/load                              # running, submitted, failed
+curl -X POST localhost:3000/load/stop
+curl -X POST localhost:3000/load/verify -d '{"waitMs":30000}'
+# {"submitted":200,"completed":200,"compensated":0,"lost":0,"duplicated":0,...}
+```
+
+Settings are environment variables: `KEEL_URL` (default `http://127.0.0.1:7070`), `PORT` (3000), `DATA_DIR` (`data/order-flow` inside `examples/order-flow` when started with `npm run`; holds `orders.jsonl` and `effects.jsonl`), and for the workers `WORK_MS` (200), `CONCURRENCY` (8), `LEASE_MS` (5000). `npm test -w @keel/order-flow` runs 8 tests, including an end-to-end run that kills and restarts the worker process mid-load and requires lost 0, duplicated 0.
+
 ## Measured so far (stage 1: the log)
 
-Reproduce with `cd engine && go run ./cmd/keelctl bench ../data/bench -n 200000 -writers 64` (add `-nosync` for the unsynced row). These numbers were taken at the end of stage 1. Stage 2 changed `State.Apply` and added a subscriber hand-off to every commit; the table has not been re-measured since.
+Reproduce with `cd engine && go run ./cmd/keelctl bench ../data/bench -n 200000 -writers 64` (add `-nosync` for the unsynced row). These numbers were taken at the end of stage 1. Stages 2 and 3 changed `State.Apply` and stage 2 added a subscriber hand-off to every commit; the table has not been re-measured since.
 
 Laptop: Intel Core i5-11260H, NVMe SSD, Windows 11, Go 1.27.4. Measured 2026-12-11 with `keelctl bench`. Every job is synced to disk before it is acknowledged unless marked otherwise.
 

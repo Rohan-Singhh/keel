@@ -30,3 +30,17 @@ Keel is a learning project. These limits are known and deliberate. Each says wha
 - **Nack messages are cut to 4 KiB.**
 - **No authentication or TLS.** Anyone who can reach the port can submit, ack or requeue. `keeld` listens on `127.0.0.1` by default for that reason.
 - **No HTTP throughput numbers yet.** Stage 6 measures them.
+
+## Stage 3: workflows and the order demo
+
+- **Workflows are declared step lists, not code.** No branches, loops, parallel steps or signals (PRD P2). Each start carries its own steps; nothing checks that two workflows with the same name have the same steps, and there is no versioning.
+- **Requeue does not revive a failed workflow.** Requeueing a dead step job runs the job again, but the workflow (already failed or compensating) ignores its ack; the history records `ignored`.
+- **An undo job that dies stops compensation.** The workflow is `failed` and older steps are not undone. *Fix:* retry undo without a limit, or park the workflow for a human.
+- **Timers fire up to one tick late** (100 ms by default, `keeld -timer-tick`), plus commit time. A timer whose time passed while the node was down fires on the first tick after restart.
+- **`NextTimer` scans every timer**, and `timers_fire` scans them again. Fine for thousands. *Fix:* a heap keyed by `fire_at`.
+- **Payloads grow along the workflow.** Each step's payload carries the input plus every earlier result (shallow merge, later results win). Fine for four steps; a long workflow with big results would copy a lot.
+- **Workflows and their history are never deleted**, like jobs. History grows by a few entries per attempt.
+- **No workflow list endpoint.** `GET /v1/workflows/{id}` only; the order app keeps its own list of order ids.
+- **The effects file is a demo, not a ledger.** Its check-and-append is atomic within one worker process, not across processes: two processes applying the same key at the same instant could both append (the checker would count it). The e2e test runs one worker process at a time.
+- **The checker is a first version.** `POST /load/verify` checks the orders this app submitted against workflow status and the effects file. It does not yet cover node kills during load; that is stage 6's chaos run.
+- **No workflow throughput numbers yet.** Stage 6 measures them.
