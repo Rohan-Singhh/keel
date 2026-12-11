@@ -37,7 +37,7 @@ type sim struct {
 	ids  []string
 	cfg  func(id string) Config // base config per node (Storage, Send and Rand are filled in)
 	node map[string]*Node       // nil while crashed
-	disk map[string]*MemStorage // survives crashes, like a disk
+	disk map[string]Storage     // survives crashes, like a disk
 
 	now      int
 	inflight []simMsg
@@ -55,9 +55,15 @@ type sim struct {
 }
 
 func newSim(t testing.TB, seed uint64, n int, mutate func(*Config)) *sim {
+	return newSimOn(t, seed, n, mutate, func(string) Storage { return NewMemStorage() })
+}
+
+// newSimOn is newSim with each node's storage made by newDisk (the real
+// WALStorage, for example).
+func newSimOn(t testing.TB, seed uint64, n int, mutate func(*Config), newDisk func(id string) Storage) *sim {
 	s := &sim{
 		t: t, rng: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
-		node: map[string]*Node{}, disk: map[string]*MemStorage{}, cut: map[[2]string]bool{},
+		node: map[string]*Node{}, disk: map[string]Storage{}, cut: map[[2]string]bool{},
 		applied: map[string]uint64{}, committed: map[uint64]Entry{}, leaders: map[uint64]string{},
 		wasLeader: map[string]uint64{}, proposed: map[uint64]Entry{},
 	}
@@ -78,7 +84,7 @@ func newSim(t testing.TB, seed uint64, n int, mutate func(*Config)) *sim {
 		return c
 	}
 	for _, id := range s.ids {
-		s.disk[id] = NewMemStorage()
+		s.disk[id] = newDisk(id)
 		s.start(id)
 	}
 	return s

@@ -2,6 +2,7 @@ package raft
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -35,10 +36,32 @@ func TestRandomSchedules(t *testing.T) {
 	}
 }
 
+// The same schedules on the real on-disk storage (fewer: disk is slower),
+// so the node is tested on the wal code it runs on in keeld: batches,
+// truncation, reads by index.
+func TestRandomSchedulesOnWALStorage(t *testing.T) {
+	for _, seed := range randomSeeds()[:5] {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			runRandomScheduleOn(t, seed, func(id string) Storage {
+				s, err := OpenWALStorage(filepath.Join(t.TempDir(), id), WALOptions{NoSync: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { s.Close() })
+				return s
+			})
+		})
+	}
+}
+
 func runRandomSchedule(t *testing.T, seed uint64) {
-	s := newSim(t, seed, 3, func(c *Config) {
+	runRandomScheduleOn(t, seed, func(string) Storage { return NewMemStorage() })
+}
+
+func runRandomScheduleOn(t *testing.T, seed uint64, newDisk func(id string) Storage) {
+	s := newSimOn(t, seed, 3, func(c *Config) {
 		c.MaxAppendEntries = 8 // small, so catch-up takes many rounds
-	})
+	}, newDisk)
 	s.drop = s.rng.Float64() * 0.25
 	s.maxDelay = s.rng.IntN(4)
 	next := 0
