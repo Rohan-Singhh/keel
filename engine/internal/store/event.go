@@ -9,20 +9,46 @@ import (
 	"time"
 )
 
-// Event types. Stage 2 adds leases, failures, retries.
+// Event types. Stage 1's job_completed is gone: job_acked replaced it,
+// because a completion that skips the lease check would defeat leases.
 const (
-	EventJobSubmitted = "job_submitted"
-	EventJobCompleted = "job_completed"
+	EventJobSubmitted   = "job_submitted"   // a new job, or a duplicate of one with the same key
+	EventLeaseRequested = "lease_requested" // a worker asks for jobs; Apply picks them
+	EventJobAcked       = "job_acked"       // the worker finished the job
+	EventJobNacked      = "job_nacked"      // the worker failed: retry later or dead
+	EventJobHeartbeat   = "job_heartbeat"   // the worker is alive: extend the lease
+	EventJobRequeued    = "job_requeued"    // move a dead job back to pending
 )
 
 // Event is one state change, as stored in the log. Stored as JSON so the log
-// can be read by a human (keelctl log dump).
+// can be read by a human (keelctl log dump). Each type uses some of the
+// fields; the rest stay empty and are left out of the JSON.
+//
+// Everything that varies (time, ids, retry delays with jitter) is decided by
+// the caller and written here before the append. Apply only reads it.
 type Event struct {
-	Type    string          `json:"t"`
-	ID      string          `json:"id"`
-	Queue   string          `json:"queue,omitempty"`
-	Payload json.RawMessage `json:"payload,omitempty"`
-	At      int64           `json:"at"` // Unix milliseconds, set by the caller
+	Type string `json:"t"`
+	// ID is the job id; for lease_requested, an id for the request itself.
+	ID string `json:"id"`
+	At int64  `json:"at"` // Unix milliseconds, set by the caller
+
+	// job_submitted (Queue also for lease_requested)
+	Queue       string          `json:"queue,omitempty"`
+	Payload     json.RawMessage `json:"payload,omitempty"`
+	Key         string          `json:"key,omitempty"`          // idempotency key, unique per queue
+	MaxAttempts int             `json:"max_attempts,omitempty"` // 0 means DefaultMaxAttempts
+	AvailableAt int64           `json:"available_at,omitempty"` // 0 means At (no delay)
+
+	// lease_requested (LeaseMs also for job_heartbeat)
+	Worker  string `json:"worker,omitempty"`
+	Max     int    `json:"max,omitempty"`      // most jobs to hand out
+	LeaseMs int64  `json:"lease_ms,omitempty"` // lease length
+
+	// job_acked, job_nacked, job_heartbeat
+	Attempt int             `json:"attempt,omitempty"`  // the lease token the worker was given
+	Result  json.RawMessage `json:"result,omitempty"`   // job_acked: the handler's output
+	Error   string          `json:"error,omitempty"`    // job_nacked: why it failed
+	RetryAt int64           `json:"retry_at,omitempty"` // job_nacked: when to try again
 }
 
 // Encode returns the event's log record bytes.
@@ -47,7 +73,11 @@ func DecodeEvent(b []byte) (Event, error) {
 
 func (e Event) validate() error {
 	switch e.Type {
-	case EventJobSubmitted, EventJobCompleted:
+	case EventJobSubmitted, EventLeaseRequested:
+		if e.Queue == "" {
+			return fmt.Errorf("store: %s event with empty queue", e.Type)
+		}
+	case EventJobAcked, EventJobNacked, EventJobHeartbeat, EventJobRequeued:
 	default:
 		return fmt.Errorf("store: unknown event type %q", e.Type)
 	}

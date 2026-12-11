@@ -38,24 +38,27 @@ func TestCommitAndRead(t *testing.T) {
 	if r := mustCommit(t, s, submit("j1", 1)); r.Err != nil || r.Job.Status != StatusPending {
 		t.Fatalf("submit: %+v", r)
 	}
-	if r := mustCommit(t, s, complete("j1", 2)); r.Err != nil || r.Job.Status != StatusDone {
-		t.Fatalf("complete: %+v", r)
+	if r := mustCommit(t, s, leaseReq("q", 1, 1000, 2)); len(r.Jobs) != 1 || r.Jobs[0].Attempt != 1 {
+		t.Fatalf("lease: %+v", r)
 	}
-	if r := mustCommit(t, s, complete("ghost", 3)); !errors.Is(r.Err, ErrNotFound) {
-		t.Fatalf("unknown complete: %+v", r)
+	if r := mustCommit(t, s, ack("j1", 1, 3)); r.Err != nil || r.Job.Status != StatusDone {
+		t.Fatalf("ack: %+v", r)
 	}
-	if j, ok := s.Job("j1"); !ok || j.CompletedAt != 2 {
+	if r := mustCommit(t, s, ack("ghost", 1, 4)); !errors.Is(r.Err, ErrNotFound) {
+		t.Fatalf("unknown ack: %+v", r)
+	}
+	if j, ok := s.Job("j1"); !ok || j.CompletedAt != 3 {
 		t.Fatalf("Job: %+v %v", j, ok)
 	}
-	if s.Applied() != 3 {
-		t.Fatalf("Applied = %d, want 3", s.Applied())
+	if s.Applied() != 4 {
+		t.Fatalf("Applied = %d, want 4", s.Applied())
 	}
 }
 
 func TestReopenEqualsLive(t *testing.T) {
 	dir := t.TempDir()
 	s := mustOpenStore(t, dir, fastOpts)
-	events := randomEvents(500, 11)
+	events := randomEvents(1500, 11)
 	for _, e := range events {
 		mustCommit(t, s, e)
 	}
@@ -66,6 +69,7 @@ func TestReopenEqualsLive(t *testing.T) {
 		}
 	}
 	applied := s.Applied()
+	liveState := s.state
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +84,10 @@ func TestReopenEqualsLive(t *testing.T) {
 	}
 	if !reflect.DeepEqual(live, replayed) {
 		t.Fatal("replayed jobs differ from live jobs")
+	}
+	// Also the indexes beside the jobs (open jobs per queue, keys).
+	if !reflect.DeepEqual(liveState, s.state) {
+		t.Fatal("replayed state differs from live state")
 	}
 	if s.Applied() != applied {
 		t.Fatalf("Applied = %d, want %d", s.Applied(), applied)
@@ -96,15 +104,23 @@ func TestConcurrentCommitOrder(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < each; i++ {
+				// One queue per goroutine, so the lease below can only
+				// find this goroutine's job.
+				queue := fmt.Sprintf("g%d", g)
 				id := fmt.Sprintf("g%d-%d", g, i)
-				if r, err := s.Commit(submit(id, 1)); err != nil || r.Err != nil {
+				if r, err := s.Commit(submitTo(queue, id, 1)); err != nil || r.Err != nil {
 					t.Errorf("submit %s: %v %v", id, err, r.Err)
 					return
 				}
 				// The submit was applied before Commit returned, so this
-				// complete must find the job.
-				if r, err := s.Commit(complete(id, 2)); err != nil || r.Err != nil {
-					t.Errorf("complete %s: %v %v", id, err, r.Err)
+				// lease must find the job.
+				r, err := s.Commit(leaseReq(queue, 1, 1000, 2))
+				if err != nil || len(r.Jobs) != 1 || r.Jobs[0].ID != id {
+					t.Errorf("lease %s: %v %+v", id, err, r)
+					return
+				}
+				if r, err := s.Commit(ack(id, 1, 3)); err != nil || r.Err != nil {
+					t.Errorf("ack %s: %v %v", id, err, r.Err)
 					return
 				}
 			}

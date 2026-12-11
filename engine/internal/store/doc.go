@@ -9,15 +9,26 @@
 //     Commit appends an event to the log, then applies it.
 //
 // Two rules make replay correct:
-//  1. Apply decides. Whether an event has an effect (is the job known?) is
-//     decided inside Apply, from the state at that point in the log, never
-//     before the append.
+//  1. Apply decides. Whether an event has an effect (is the job known? is
+//     the lease still valid? which jobs does this worker get?) is decided
+//     inside Apply, from the state at that point in the log, never before
+//     the append.
 //  2. Apply in log order. Commits run concurrently and their appends can
 //     return in any order, so Commit waits until every earlier index has
 //     been applied before applying its own.
 //
+// The queue rules (state_queue.go): a lease request is itself an event, and
+// Apply picks the jobs. A lease is expired when lease_until <= At of the
+// event being applied; no event ever says "expired". The lease token is the
+// job's attempt number.
+//
+// Subscribe lets other code watch applied events (the HTTP event stream, the
+// long-poll wake-ups). Delivery never blocks Apply: a subscriber that falls
+// behind loses its backlog and gets one Resync change instead.
+//
 // What it must never do:
 //   - Change state for an event that is not in the log.
 //   - Put time, ids or anything random inside Apply. The caller puts them
-//     in the event before the append; Apply only copies them.
+//     in the event before the append; Apply only copies and compares them.
+//   - Wait on a subscriber while applying.
 package store

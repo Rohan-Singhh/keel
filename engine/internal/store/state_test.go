@@ -14,10 +14,6 @@ func submit(id string, at int64) Event {
 	return Event{Type: EventJobSubmitted, ID: id, Queue: "q", Payload: json.RawMessage(`{"n":1}`), At: at}
 }
 
-func complete(id string, at int64) Event {
-	return Event{Type: EventJobCompleted, ID: id, At: at}
-}
-
 func TestEventRoundTrip(t *testing.T) {
 	e := submit("abc", 42)
 	b, err := e.Encode()
@@ -34,8 +30,14 @@ func TestEventRoundTrip(t *testing.T) {
 	if _, err := DecodeEvent([]byte(`{"t":"nope","id":"x"}`)); err == nil {
 		t.Fatal("unknown type accepted")
 	}
-	if _, err := DecodeEvent([]byte(`{"t":"job_completed","id":""}`)); err == nil {
+	if _, err := DecodeEvent([]byte(`{"t":"job_acked","id":""}`)); err == nil {
 		t.Fatal("empty id accepted")
+	}
+	if _, err := DecodeEvent([]byte(`{"t":"job_completed","id":"x"}`)); err == nil {
+		t.Fatal("stage 1 job_completed accepted; stage 2 replaced it with job_acked")
+	}
+	if _, err := DecodeEvent([]byte(`{"t":"lease_requested","id":"x"}`)); err == nil {
+		t.Fatal("lease request without a queue accepted")
 	}
 	if _, err := DecodeEvent([]byte(`not json`)); err == nil {
 		t.Fatal("bad json accepted")
@@ -58,30 +60,6 @@ func TestNewIDUniqueAndSortable(t *testing.T) {
 	}
 }
 
-func TestApplySubmitThenComplete(t *testing.T) {
-	s := NewState()
-	if r := s.Apply(submit("j1", 10)); r.Err != nil || r.Job.Status != StatusPending {
-		t.Fatalf("submit: %+v", r)
-	}
-	r := s.Apply(complete("j1", 20))
-	if r.Err != nil || r.Job.Status != StatusDone || r.Job.CompletedAt != 20 || r.Job.SubmittedAt != 10 {
-		t.Fatalf("complete: %+v", r)
-	}
-	if j, ok := s.Job("j1"); !ok || j.Status != StatusDone {
-		t.Fatalf("Job: %+v %v", j, ok)
-	}
-}
-
-func TestApplyCompleteUnknown(t *testing.T) {
-	s := NewState()
-	if r := s.Apply(complete("missing", 1)); !errors.Is(r.Err, ErrNotFound) {
-		t.Fatalf("err = %v", r.Err)
-	}
-	if s.Len() != 0 {
-		t.Fatalf("Len = %d", s.Len())
-	}
-}
-
 func TestApplyDuplicateSubmit(t *testing.T) {
 	s := NewState()
 	s.Apply(submit("j1", 10))
@@ -95,45 +73,84 @@ func TestApplyDuplicateSubmit(t *testing.T) {
 	}
 }
 
-func TestApplyCompleteTwice(t *testing.T) {
-	s := NewState()
-	s.Apply(submit("j1", 10))
-	s.Apply(complete("j1", 20))
-	if r := s.Apply(complete("j1", 30)); r.Err != nil || r.Job.CompletedAt != 20 {
-		t.Fatalf("second complete: %+v", r)
-	}
-}
-
-// randomEvents makes a fixed pseudo-random mix of submits and completes,
-// including completes of unknown ids and duplicate submits.
+// randomEvents makes a fixed pseudo-random mix of every event kind over a
+// few ids and two queues. To reach the happy paths, it applies the mix to a
+// scratch state as it goes and aims most acks, nacks and heartbeats at jobs
+// a lease really handed out. The rest hit wrong attempts, expired leases or
+// unknown ids: the failure paths must be as deterministic as the happy ones.
 func randomEvents(n int, seed int64) []Event {
 	rng := rand.New(rand.NewSource(seed))
+	queues := []string{"a", "b"}
+	scratch := NewState()
+	var held []Job // every job a lease in the mix handed out
 	var events []Event
 	for i := 0; i < n; i++ {
+		at := int64(i * 10)
 		id := fmt.Sprintf("j%d", rng.Intn(n/3+1))
-		if rng.Intn(2) == 0 {
-			events = append(events, submit(id, int64(i)))
-		} else {
-			events = append(events, complete(id, int64(i)))
+		attempt := 1 + rng.Intn(3)
+		if len(held) > 0 && rng.Intn(4) != 0 {
+			h := held[len(held)-1-rng.Intn(min(len(held), 5))] // a recent one
+			id, attempt = h.ID, h.Attempt
 		}
+		var e Event
+		switch rng.Intn(7) {
+		case 0, 1:
+			e = submitTo(queues[rng.Intn(2)], id, at)
+			e.MaxAttempts = 1 + rng.Intn(3)
+			if rng.Intn(3) == 0 {
+				e.Key = fmt.Sprintf("k%d", rng.Intn(10))
+			}
+			if rng.Intn(4) == 0 {
+				e.AvailableAt = at + int64(rng.Intn(200))
+			}
+		case 2:
+			e = leaseReq(queues[rng.Intn(2)], 1+rng.Intn(3), int64(50+rng.Intn(250)), at)
+			e.ID = fmt.Sprintf("l%d", i)
+		case 3:
+			e = ack(id, attempt, at)
+		case 4:
+			e = nack(id, attempt, at+int64(rng.Intn(100)), at)
+		case 5:
+			e = heartbeat(id, attempt, int64(rng.Intn(200)), at)
+		case 6:
+			e = requeue(id, at)
+		}
+		held = append(held, scratch.Apply(e).Jobs...)
+		events = append(events, e)
 	}
 	return events
 }
 
 func TestApplyDeterministic(t *testing.T) {
-	events := randomEvents(1000, 7)
+	events := randomEvents(3000, 7)
 	a, b := NewState(), NewState()
+	outcomes := map[string]int{}
 	for _, e := range events {
 		ra, rb := a.Apply(e), b.Apply(e)
 		if !reflect.DeepEqual(ra, rb) {
 			t.Fatalf("results differ: %+v vs %+v", ra, rb)
 		}
+		outcomes[fmt.Sprintf("%s/%v", e.Type, ra.Err)]++
 	}
 	if !reflect.DeepEqual(a, b) {
 		t.Fatal("states differ after same events")
 	}
 	counts := a.Counts()
-	if counts[StatusPending]+counts[StatusDone] != a.Len() {
+	total := 0
+	for _, n := range counts {
+		total += n
+	}
+	if total != a.Len() {
 		t.Fatalf("counts %v do not add up to %d", counts, a.Len())
+	}
+	// The mix must actually reach the interesting states, or the test
+	// proves little.
+	for _, st := range []JobStatus{StatusPending, StatusDone, StatusDead} {
+		if counts[st] == 0 {
+			t.Errorf("random mix never produced a %s job: %v", st, counts)
+		}
+	}
+	if outcomes["job_acked/<nil>"] == 0 || outcomes["job_nacked/<nil>"] == 0 {
+		t.Errorf("random mix never acked or nacked successfully: %v", outcomes)
 	}
 }

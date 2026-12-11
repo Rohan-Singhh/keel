@@ -22,6 +22,8 @@ type Store struct {
 	turn    *sync.Cond // signalled each time applied grows
 	state   *State
 	applied uint64 // index of the last event applied to state
+	subs    map[*Subscription]struct{}
+	closed  bool
 }
 
 // Open opens the store in dir (the log lives in dir/wal) and rebuilds state
@@ -31,7 +33,7 @@ func Open(dir string, opts Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{log: l, state: NewState()}
+	s := &Store{log: l, state: NewState(), subs: map[*Subscription]struct{}{}}
 	s.turn = sync.NewCond(&s.mu)
 
 	err = l.Replay(func(index uint64, payload []byte) error {
@@ -55,7 +57,7 @@ func Open(dir string, opts Options) (*Store, error) {
 // The returned error means the event is not known to be durable: do not
 // acknowledge it to anyone. (It may still be in the log; see wal.Append.)
 // Result.Err means the event is durable but changed nothing, for example
-// completing a job that does not exist.
+// acking a job that does not exist.
 func (s *Store) Commit(e Event) (Result, error) {
 	payload, err := e.Encode()
 	if err != nil {
@@ -82,6 +84,9 @@ func (s *Store) Commit(e Event) (Result, error) {
 	r := s.state.Apply(logged)
 	s.applied = index
 	s.turn.Broadcast()
+	// Still under s.mu, so subscribers see changes in log order. publish
+	// never blocks (see subscribe.go).
+	s.publish(Change{Index: index, Event: logged, Result: r})
 	return r, nil
 }
 
@@ -99,6 +104,29 @@ func (s *Store) Counts() map[JobStatus]int {
 	return s.state.Counts()
 }
 
+// QueueCounts returns, per queue, how many jobs are in each status.
+func (s *Store) QueueCounts() map[string]map[JobStatus]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.QueueCounts()
+}
+
+// DeadJobs returns up to limit dead jobs of a queue.
+func (s *Store) DeadJobs(queue string, limit int) []Job {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.DeadJobs(queue, limit)
+}
+
+// NextReady returns the earliest time a job in queue can be leased; false
+// if the queue has no open jobs. A hint for when to try, nothing more: by
+// the time a lease request is applied, another worker may have taken it.
+func (s *Store) NextReady(queue string) (int64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.NextReady(queue)
+}
+
 // Applied is the log index of the last event applied to the state.
 func (s *Store) Applied() uint64 {
 	s.mu.Lock()
@@ -106,7 +134,16 @@ func (s *Store) Applied() uint64 {
 	return s.applied
 }
 
-// Close closes the log. Commits after Close fail.
+// LastIndex is the index of the last record in the log. It can be ahead of
+// Applied for a moment, while a commit waits for its turn to apply.
+func (s *Store) LastIndex() uint64 { return s.log.LastIndex() }
+
+// Close closes the log and ends every subscription. Commits after Close
+// fail.
 func (s *Store) Close() error {
+	s.mu.Lock()
+	s.closed = true
+	s.closeSubs()
+	s.mu.Unlock()
 	return s.log.Close()
 }
