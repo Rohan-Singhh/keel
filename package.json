@@ -8,6 +8,7 @@
     "dashboard"
   ],
   "scripts": {
-    "test": "npm test --workspaces"
+    "test": "npm test --workspaces",
+    "demo:one": "node scripts/demo-one.mjs"
   }
 }
