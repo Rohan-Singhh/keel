@@ -13,10 +13,12 @@ type Options struct {
 	WAL wal.Options
 }
 
-// Store is the durable state: a log on disk plus the state it replays to.
-// Safe for concurrent use.
+// Store is the durable state: a log plus the state it replays to. The log
+// is a local wal (Open) or a replicated log (NewReplicated). Safe for
+// concurrent use.
 type Store struct {
-	log *wal.Log
+	log *wal.Log   // single node; nil on a cluster
+	rep Replicator // cluster; nil on a single node
 
 	mu      sync.Mutex
 	turn    *sync.Cond // signalled each time applied grows
@@ -69,6 +71,9 @@ func (s *Store) Commit(e Event) (Result, error) {
 	logged, err := DecodeEvent(payload)
 	if err != nil {
 		return Result{}, err
+	}
+	if s.rep != nil {
+		return s.commitReplicated(payload)
 	}
 	index, err := s.log.Append(payload)
 	if err != nil {
@@ -135,8 +140,17 @@ func (s *Store) Applied() uint64 {
 }
 
 // LastIndex is the index of the last record in the log. It can be ahead of
-// Applied for a moment, while a commit waits for its turn to apply.
-func (s *Store) LastIndex() uint64 { return s.log.LastIndex() }
+// Applied for a moment, while a commit waits for its turn to apply (on a
+// cluster: while entries wait to be committed).
+func (s *Store) LastIndex() uint64 {
+	if s.log == nil {
+		if s.rep == nil {
+			return s.Applied()
+		}
+		return s.rep.LastIndex()
+	}
+	return s.log.LastIndex()
+}
 
 // Close closes the log and ends every subscription. Commits after Close
 // fail.
@@ -145,6 +159,9 @@ func (s *Store) Close() error {
 	s.closed = true
 	s.closeSubs()
 	s.mu.Unlock()
+	if s.log == nil {
+		return nil // the replicated log belongs to its host
+	}
 	return s.log.Close()
 }
 

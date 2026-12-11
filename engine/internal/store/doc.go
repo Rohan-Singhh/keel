@@ -8,6 +8,13 @@
 //   - Store owns a wal.Log and a State. Open replays the log into the state.
 //     Commit appends an event to the log, then applies it.
 //
+// On a cluster (stage 5) the log is replicated instead: NewReplicated makes
+// a Store with no wal, Commit proposes the event to the Raft host, and the
+// host calls ApplyEntry for every committed entry, in index order, on every
+// node. Commit returns when its entry is applied here. A leader's no-op
+// entry moves the applied index and is not an event. The store never calls
+// the host while holding its lock (lock order store -> raft).
+//
 // Two rules make replay correct:
 //  1. Apply decides. Whether an event has an effect (is the job known? is
 //     the lease still valid? which jobs does this worker get?) is decided
