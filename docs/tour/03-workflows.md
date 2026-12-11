@@ -123,7 +123,7 @@ When a step's job goes dead, the workflow looks for done steps with a `compensat
 No, if the app passes an idempotency key: `startWorkflow` with a key already used for that workflow name returns the first workflow (`duplicate: true`). The order app uses the order id as the key and retries starts with the same key.
 
 **10. Is the order demo exactly-once?**
-No. Delivery is at-least-once: a worker killed after the effect and before the ack runs the step again. The effects file makes the *effect* happen once per key within one worker process, because the check and the append are synchronous there. Across processes the check and the append are not atomic. The checker exists to catch that: it counts keys recorded twice.
+No. Delivery is at-least-once: a worker killed after the effect and before the ack runs the step again. The effects file makes the *effect* happen once per key within one worker process, because the check and the append are synchronous there. Across processes the check and the append are not atomic. The checker exists to catch that: it counts each effect per order, whatever key it was recorded under, and flags any effect the order's final status does not allow.
 
 **11. How do you know your end-to-end test can fail?**
 I broke the idempotency check on purpose and ran it: it reported 12 duplicated effects. Before that, the same experiment passed with 0 duplicates, because the simulated work ran before the effect, so kills almost never hit the effect-to-ack window. Moving the work after the effect fixed the test, and now the test also requires at least one redelivery.

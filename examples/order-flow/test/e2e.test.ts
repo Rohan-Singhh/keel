@@ -79,6 +79,8 @@ describe("order-flow end to end", () => {
       compensated: 1,
       lost: 0,
       duplicated: 0,
+      extraEffects: 0,
+      strayEffects: 0,
       badLines: 0,
     });
     // The kill must really have cut work off mid-step, or this test proves

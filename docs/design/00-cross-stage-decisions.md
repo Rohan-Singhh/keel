@@ -62,7 +62,7 @@ Endpoints are exactly PRD section 5.5. Additions:
 
 ## 7. Demo, load and proof (stages 3, 6)
 
-- `examples/order-flow`: workflow `order` = `charge` → `reserve` → `email` → `courier`, with `charge` compensated by `refund`. Workers record every side effect in an append-only effects file keyed by idempotency key. Effects are applied idempotently (the worker checks the key first); the **checker** counts lost (submitted order never completed) and duplicated (same key applied twice) effects.
+- `examples/order-flow`: workflow `order` = `charge` → `reserve` → `email` → `courier`, with `charge` compensated by `refund`. Workers record every side effect in an append-only effects file keyed by idempotency key. Effects are applied idempotently (the worker checks the key first); the **checker** counts lost (submitted order never completed) and duplicated effects (an effect an order should not have: the same effect twice for one order under any key, or one its final status rules out). (Changed after the stage 3 review: counting only repeated keys could never see a second charge under a different key.)
 - The order app serves a tiny shop page (one "Place order" button) and a load API (`start`, `stop`, `verify`) the dashboard calls.
 - `keellab demo` is the one-command demo on every OS: build, start 3 nodes, workers, order app, dashboard, print the URL.
 

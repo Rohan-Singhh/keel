@@ -9,18 +9,30 @@ import type { OrderRecord } from "./orders.js";
 export interface VerifyReport {
   /** Orders whose startWorkflow succeeded. */
   submitted: number;
-  /** Workflow completed and all four effects recorded. */
+  /** Workflow completed, and exactly the four effects recorded, once each. */
   completed: number;
-  /** Workflow compensated, and the charge and the refund recorded. */
+  /**
+   * Workflow compensated, and exactly: charge and refund once each, or
+   * neither (the charge never happened, so there was nothing to refund).
+   */
   compensated: number;
-  /** Submitted orders that are neither: the sum of the four counts below. */
+  /** Submitted orders that did not end well: the sum of the four counts below. */
   lost: number;
-  /** Effect keys recorded more than once: side effects that happened twice. */
+  /**
+   * Effect lines beyond the ones the order should have: the same effect
+   * twice for one order (whatever its key), or an effect its final status
+   * rules out (a refund on a completed order). Side effects that should not
+   * have happened.
+   */
   duplicated: number;
   unfinished: number; // still running when the wait ended
   failed: number; // workflow failed
   missingWorkflows: number; // the node does not know the workflow
   missingEffects: number; // finished, but an expected effect is not in the file
+  /** Finished orders with every expected effect but also extra ones (counted in duplicated). Neither completed nor lost. */
+  extraEffects: number;
+  /** Effect lines for an order id that is not in the orders file. */
+  strayEffects: number;
   /** Leases that expired before their worker acked (a worker died or stalled). */
   redeliveries: number;
   /** Lines in the effects file that are not a whole effect. */
@@ -37,50 +49,80 @@ export function summarize(w: Workflow): WorkflowSummary {
   return { status: w.status, lease_expired: w.history.filter((h) => h.kind === "lease_expired").length };
 }
 
+/**
+ * The effect counts a finished order must have, exactly (effect name to how
+ * many times), or undefined while it is not finished. A compensated order
+ * with neither a charge nor a refund is fine: its charge step failed before
+ * charging, so the refund found nothing to undo. Once either is there, both
+ * must be.
+ */
+function expectedCounts(status: string, have: Map<string, number>): Record<string, number> | undefined {
+  const once = (names: readonly string[]) => Object.fromEntries(names.map((n) => [n, 1]));
+  if (status === "completed") return once(EXPECTED_EFFECTS.completed);
+  if (status === "compensated") return have.has("charge") || have.has("refund") ? once(EXPECTED_EFFECTS.compensated) : {};
+  return undefined;
+}
+
 /** Pure arithmetic over orders, workflow summaries and the effects file. */
 export function tally(
   orders: OrderRecord[],
   workflows: Map<string, WorkflowSummary | undefined>,
   effects: EffectsReport,
 ): VerifyReport {
-  const byOrder = new Map<string, Set<string>>();
+  // How many times each effect happened for each order, whatever its key:
+  // a second charge under a different key is still a second charge.
+  const counts = new Map<string, Map<string, number>>();
   for (const e of effects.effects) {
-    const set = byOrder.get(e.orderId) ?? new Set<string>();
-    set.add(e.effect);
-    byOrder.set(e.orderId, set);
+    const perOrder = counts.get(e.orderId) ?? new Map<string, number>();
+    perOrder.set(e.effect, (perOrder.get(e.effect) ?? 0) + 1);
+    counts.set(e.orderId, perOrder);
   }
   const r: VerifyReport = {
     submitted: orders.length,
     completed: 0,
     compensated: 0,
     lost: 0,
-    duplicated: effects.duplicatedKeys.length,
+    duplicated: 0,
     unfinished: 0,
     failed: 0,
     missingWorkflows: 0,
     missingEffects: 0,
+    extraEffects: 0,
+    strayEffects: 0,
     redeliveries: 0,
     badLines: effects.badLines,
   };
+  const known = new Set(orders.map((o) => o.orderId));
+  for (const [orderId, perOrder] of counts) {
+    if (!known.has(orderId)) for (const n of perOrder.values()) r.strayEffects += n;
+  }
+
   for (const o of orders) {
+    const have = counts.get(o.orderId) ?? new Map<string, number>();
     const w = workflows.get(o.workflowId);
-    if (w === undefined) {
-      r.missingWorkflows++;
+    const want = w === undefined ? undefined : expectedCounts(w.status, have);
+
+    if (w === undefined || want === undefined) {
+      // Not finished (or unknown): which effects belong is not settled yet,
+      // but the same effect twice is a duplicate either way.
+      for (const n of have.values()) r.duplicated += n - 1;
+      if (w === undefined) r.missingWorkflows++;
+      else if (w.status === "failed") r.failed++;
+      else r.unfinished++;
+      r.redeliveries += w?.lease_expired ?? 0;
       continue;
     }
     r.redeliveries += w.lease_expired;
-    const has = (names: readonly string[]) => names.every((n) => byOrder.get(o.orderId)?.has(n));
-    if (w.status === "completed") {
-      if (has(EXPECTED_EFFECTS.completed)) r.completed++;
-      else r.missingEffects++;
-    } else if (w.status === "compensated") {
-      if (has(EXPECTED_EFFECTS.compensated)) r.compensated++;
-      else r.missingEffects++;
-    } else if (w.status === "failed") {
-      r.failed++;
-    } else {
-      r.unfinished++;
-    }
+
+    let missing = 0;
+    let extra = 0;
+    for (const [name, n] of Object.entries(want)) if ((have.get(name) ?? 0) < n) missing++;
+    for (const [name, n] of have) extra += Math.max(0, n - (want[name] ?? 0));
+    r.duplicated += extra;
+    if (missing > 0) r.missingEffects++;
+    else if (extra > 0) r.extraEffects++;
+    else if (w.status === "completed") r.completed++;
+    else r.compensated++;
   }
   r.lost = r.unfinished + r.failed + r.missingWorkflows + r.missingEffects;
   return r;
