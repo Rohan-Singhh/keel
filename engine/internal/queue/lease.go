@@ -57,42 +57,58 @@ func (s *Service) Lease(ctx context.Context, req LeaseRequest) ([]store.Job, err
 	waitEnd := time.NewTimer(time.Duration(req.WaitMs) * time.Millisecond)
 	defer waitEnd.Stop()
 	for {
-		// A caller that has gone away must not get a lease committed for
-		// it: nobody would see the jobs, and each lease uses up an attempt.
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		// Take the wake-up channel before looking, so a submit that lands
-		// between the look and the sleep still wakes us.
-		woken := s.wake.channel(req.Queue)
-		now := s.now()
-		readyAt, hasOpen := s.store.NextReady(req.Queue)
-		if hasOpen && readyAt <= now {
-			r, err := s.commit(store.Event{
-				Type:    store.EventLeaseRequested,
-				ID:      s.opts.NewID(),
-				At:      now,
-				Queue:   req.Queue,
-				Worker:  req.Worker,
-				Max:     req.Max,
-				LeaseMs: req.LeaseMs,
-			})
-			if err != nil || len(r.Jobs) > 0 {
-				return r.Jobs, err
-			}
-			continue // lost the race, or only expired jobs that went dead: look again
-		}
-
-		if req.WaitMs == 0 {
-			return []store.Job{}, nil
-		}
-		if err := s.sleep(ctx, woken, waitEnd.C, readyAt, hasOpen, now); err != nil {
-			if err == errWaitOver {
-				return []store.Job{}, nil
-			}
-			return nil, err
+		jobs, done, err := s.leaseOnce(ctx, req, waitEnd.C)
+		if done {
+			return jobs, err
 		}
 	}
+}
+
+// leaseOnce is one turn of Lease's loop: look, then commit or sleep.
+// done false means "go round again".
+func (s *Service) leaseOnce(ctx context.Context, req LeaseRequest, waitEnd <-chan time.Time) (jobs []store.Job, done bool, err error) {
+	// A caller that has gone away must not get a lease committed for it:
+	// nobody would see the jobs, and each lease uses up an attempt.
+	if err := ctx.Err(); err != nil {
+		return nil, true, err
+	}
+	// Only a request that may wait registers for wake-ups (and leaves when
+	// this turn ends). It takes the channel before looking, so a submit
+	// that lands between the look and the sleep still wakes it.
+	var woken <-chan struct{}
+	if req.WaitMs > 0 {
+		c, release := s.wake.channel(req.Queue)
+		defer release()
+		woken = c
+	}
+	now := s.now()
+	readyAt, hasOpen := s.store.NextReady(req.Queue)
+	if hasOpen && readyAt <= now {
+		r, err := s.commit(store.Event{
+			Type:    store.EventLeaseRequested,
+			ID:      s.opts.NewID(),
+			At:      now,
+			Queue:   req.Queue,
+			Worker:  req.Worker,
+			Max:     req.Max,
+			LeaseMs: req.LeaseMs,
+		})
+		if err != nil || len(r.Jobs) > 0 {
+			return r.Jobs, true, err
+		}
+		return nil, false, nil // lost the race, or only expired jobs that went dead: look again
+	}
+
+	if req.WaitMs == 0 {
+		return []store.Job{}, true, nil
+	}
+	if err := s.sleep(ctx, woken, waitEnd, readyAt, hasOpen, now); err != nil {
+		if err == errWaitOver {
+			return []store.Job{}, true, nil
+		}
+		return nil, true, err
+	}
+	return nil, false, nil
 }
 
 var errWaitOver = errors.New("wait over")

@@ -146,3 +146,48 @@ func TestLeaseForCancelledCallerCommitsNothing(t *testing.T) {
 		t.Fatalf("job changed: %+v", got)
 	}
 }
+
+// Review fix: the waker kept one map entry per queue name ever leased, even
+// for leases that never wait, and removed it only when a job arrived in
+// that queue. Polling many queue names grew the map forever.
+func TestWakerForgetsQueuesNobodyWaitsOn(t *testing.T) {
+	svc, _ := newTestService(t, nil)
+	for i := 0; i < 20; i++ {
+		mustLease(t, svc, LeaseRequest{Queue: fmt.Sprintf("nowait-%d", i), Worker: "w"})
+	}
+	mustLease(t, svc, LeaseRequest{Queue: "waited", Worker: "w", WaitMs: 30})
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(30*time.Millisecond, cancel)
+	svc.Lease(ctx, LeaseRequest{Queue: "abandoned", Worker: "w", WaitMs: 10000})
+
+	svc.wake.mu.Lock()
+	defer svc.wake.mu.Unlock()
+	if n := len(svc.wake.waiting); n != 0 {
+		t.Fatalf("waker still tracks %d queues with no waiters", n)
+	}
+}
+
+// Two waiters on one queue share a channel; one leaving must not take it
+// away from the other.
+func TestWakerKeepsQueueWhileSomeoneWaits(t *testing.T) {
+	svc, _ := newTestService(t, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	got := make(chan int, 1)
+	go func() {
+		jobs, _ := svc.Lease(context.Background(), LeaseRequest{Queue: "q", Worker: "stays", WaitMs: 10000})
+		got <- len(jobs)
+	}()
+	go svc.Lease(ctx, LeaseRequest{Queue: "q", Worker: "leaves", WaitMs: 10000})
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	time.Sleep(50 * time.Millisecond)
+	mustSubmit(t, svc, SubmitRequest{Queue: "q"})
+	select {
+	case n := <-got:
+		if n != 1 {
+			t.Fatalf("remaining waiter got %d jobs", n)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("remaining waiter was not woken")
+	}
+}

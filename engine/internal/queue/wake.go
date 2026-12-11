@@ -9,42 +9,65 @@ import (
 // waker lets waiting lease requests sleep until their queue may have a new
 // job. It is not state: if every channel were lost, waiters would still wake
 // at their next ready time or at the end of their wait.
+//
+// Only lease requests that will actually wait register here, and a queue's
+// entry is removed when it is woken or when its last waiter leaves, so the
+// map holds only queues somebody is waiting on right now.
 type waker struct {
-	mu    sync.Mutex
-	chans map[string]chan struct{} // closed (and removed) on wake
+	mu      sync.Mutex
+	waiting map[string]*waiters
 }
 
-func newWaker() *waker { return &waker{chans: map[string]chan struct{}{}} }
+// waiters is one queue's wake-up channel and how many requests hold it.
+type waiters struct {
+	c chan struct{} // closed on wake
+	n int
+}
 
-// channel returns a channel that is closed at the next wake of queue. Take
-// it before looking at the store, so a job that arrives between the look and
-// the wait still wakes the waiter.
-func (w *waker) channel(queue string) <-chan struct{} {
+func newWaker() *waker { return &waker{waiting: map[string]*waiters{}} }
+
+// channel returns a channel that is closed at the next wake of queue, and a
+// release func the caller must call when it stops waiting. Take it before
+// looking at the store, so a job that arrives between the look and the wait
+// still wakes the waiter.
+func (w *waker) channel(queue string) (<-chan struct{}, func()) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	c, ok := w.chans[queue]
+	ws, ok := w.waiting[queue]
 	if !ok {
-		c = make(chan struct{})
-		w.chans[queue] = c
+		ws = &waiters{c: make(chan struct{})}
+		w.waiting[queue] = ws
 	}
-	return c
+	ws.n++
+	return ws.c, func() { w.release(queue, ws) }
+}
+
+// release drops one waiter. The entry may already be gone (woken) or
+// replaced by a newer one; only the entry this waiter joined is touched.
+func (w *waker) release(queue string, ws *waiters) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	ws.n--
+	if ws.n == 0 && w.waiting[queue] == ws {
+		delete(w.waiting, queue)
+	}
 }
 
 func (w *waker) wake(queue string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if c, ok := w.chans[queue]; ok {
-		close(c)
-		delete(w.chans, queue)
+	if ws, ok := w.waiting[queue]; ok {
+		close(ws.c)
+		delete(w.waiting, queue)
 	}
 }
 
 func (w *waker) wakeAll() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for q, c := range w.chans {
-		close(c)
-		delete(w.chans, q)
+	for q, ws := range w.waiting {
+		close(ws.c)
+		delete(w.waiting, q)
 	}
 }
 
