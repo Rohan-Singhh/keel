@@ -147,3 +147,25 @@ func (s *Store) Close() error {
 	s.mu.Unlock()
 	return s.log.Close()
 }
+
+// Workflow returns a copy of one workflow.
+func (s *Store) Workflow(id string) (Workflow, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.Workflow(id)
+}
+
+// NextTimer returns the earliest fire_at of any timer; false if none. A
+// hint for when to commit timers_fire: Apply decides which timers fire.
+func (s *Store) NextTimer() (int64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.NextTimer()
+}
+
+// WorkflowCounts returns how many workflows are in each status.
+func (s *Store) WorkflowCounts() map[WorkflowStatus]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.WorkflowCounts()
+}

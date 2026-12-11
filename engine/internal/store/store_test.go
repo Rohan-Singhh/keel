@@ -204,3 +204,30 @@ func TestOpenRejectsBadEvent(t *testing.T) {
 		t.Fatalf("err = %v, want an error naming index 1", err)
 	}
 }
+
+// A workflow stopped mid-run (one step done, sleeping) is rebuilt by replay
+// and carries on from where it was: the timer is still set and fires.
+func TestWorkflowContinuesAfterReopen(t *testing.T) {
+	dir := t.TempDir()
+	s := mustOpenStore(t, dir, fastOpts)
+	mustCommit(t, s, startWF("W", 0, task("a", "q"), sleepStep(100), task("b", "q")))
+	l := mustCommit(t, s, leaseReq("q", 1, 1000, 1))
+	mustCommit(t, s, ackWith(l.Jobs[0].ID, 1, `{"a":1}`, 2))
+	s.Close()
+
+	s = mustOpenStore(t, dir, fastOpts)
+	defer s.Close()
+	w, ok := s.Workflow("W")
+	if !ok || w.Current != 1 || w.Steps[1].Status != StepSleeping {
+		t.Fatalf("after reopen: %+v", w)
+	}
+	if at, ok := s.NextTimer(); !ok || at != 102 {
+		t.Fatalf("NextTimer = %d %v, want 102", at, ok)
+	}
+	if r := mustCommit(t, s, fire(102)); len(r.Created) != 1 || r.Created[0].ID != "W-s2" {
+		t.Fatalf("fire after reopen: %+v", r)
+	}
+	if c := s.WorkflowCounts(); c[WorkflowRunning] != 1 {
+		t.Fatalf("counts %v", c)
+	}
+}

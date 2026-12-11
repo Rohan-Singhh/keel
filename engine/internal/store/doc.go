@@ -22,6 +22,14 @@
 // event being applied; no event ever says "expired". The lease token is the
 // job's attempt number.
 //
+// The workflow rules (state_workflow.go, state_timer.go): a workflow is a
+// declared list of steps. Apply creates each task step's job, and when that
+// job is acked the same Apply enters the next step, so the ack and the next
+// step are one log record. A sleep step is a timer kept in state; a
+// timers_fire event (committed by the workflow service's ticker) fires the
+// due ones. A step job going dead fails the workflow and starts undo jobs,
+// newest first.
+//
 // Subscribe lets other code watch applied events (the HTTP event stream, the
 // long-poll wake-ups). Delivery never blocks Apply: a subscriber that falls
 // behind loses its backlog and gets one Resync change instead.

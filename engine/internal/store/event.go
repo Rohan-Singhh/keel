@@ -18,6 +18,12 @@ const (
 	EventJobNacked      = "job_nacked"      // the worker failed: retry later or dead
 	EventJobHeartbeat   = "job_heartbeat"   // the worker is alive: extend the lease
 	EventJobRequeued    = "job_requeued"    // move a dead job back to pending
+
+	// Stage 3: workflows. Step jobs are created inside Apply, so these two
+	// are the only new events; acks, nacks and leases of step jobs move
+	// workflows along (see state_workflow.go).
+	EventWorkflowStarted = "workflow_started" // a new workflow, or a duplicate of one with the same key
+	EventTimersFire      = "timers_fire"      // fire every timer due at At
 )
 
 // Event is one state change, as stored in the log. Stored as JSON so the log
@@ -49,6 +55,11 @@ type Event struct {
 	Result  json.RawMessage `json:"result,omitempty"`   // job_acked: the handler's output
 	Error   string          `json:"error,omitempty"`    // job_nacked: why it failed
 	RetryAt int64           `json:"retry_at,omitempty"` // job_nacked: when to try again
+
+	// workflow_started (ID is the workflow id, Payload the input, Key an
+	// idempotency key unique per workflow name)
+	Name  string    `json:"name,omitempty"`
+	Steps []StepDef `json:"steps,omitempty"`
 }
 
 // Encode returns the event's log record bytes.
@@ -77,7 +88,11 @@ func (e Event) validate() error {
 		if e.Queue == "" {
 			return fmt.Errorf("store: %s event with empty queue", e.Type)
 		}
-	case EventJobAcked, EventJobNacked, EventJobHeartbeat, EventJobRequeued:
+	case EventWorkflowStarted:
+		if err := checkSteps(e.Name, e.Steps); err != nil {
+			return err
+		}
+	case EventJobAcked, EventJobNacked, EventJobHeartbeat, EventJobRequeued, EventTimersFire:
 	default:
 		return fmt.Errorf("store: unknown event type %q", e.Type)
 	}

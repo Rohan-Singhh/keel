@@ -43,6 +43,11 @@ type Job struct {
 	Result      json.RawMessage
 	SubmittedAt int64
 	CompletedAt int64
+
+	// Set on jobs Apply creates for workflow steps.
+	Workflow     string // workflow id
+	Step         int    // step index
+	Compensation bool   // the step's undo job, not the step itself
 }
 
 var (
@@ -63,7 +68,11 @@ type Result struct {
 	Job       Job   // the job the event named
 	Jobs      []Job // lease_requested: the jobs handed out
 	Dead      []Job // lease_requested: jobs whose last lease expired, now dead
-	Duplicate bool  // job_submitted: the key was already used; Job is the first job
+	Duplicate bool  // job_submitted, workflow_started: the key was already used
+
+	Workflow  Workflow   // workflow_started: the workflow (the first one, if Duplicate)
+	Workflows []Workflow // every workflow the event changed, after the change
+	Created   []Job      // jobs the event created (step and undo jobs)
 	Err       error
 }
 
@@ -78,6 +87,10 @@ type State struct {
 	// looks only at jobs that could be handed out.
 	open map[string]map[string]*Job
 	keys map[keyRef]string // idempotency key -> job id
+
+	workflows map[string]*Workflow
+	wfKeys    map[nameKey]string // workflow idempotency key -> workflow id
+	timers    map[string]int64   // workflow id -> fire_at of its sleeping step
 }
 
 // NewState returns an empty state.
@@ -86,6 +99,10 @@ func NewState() *State {
 		jobs: map[string]*Job{},
 		open: map[string]map[string]*Job{},
 		keys: map[keyRef]string{},
+
+		workflows: map[string]*Workflow{},
+		wfKeys:    map[nameKey]string{},
+		timers:    map[string]int64{},
 	}
 }
 
@@ -105,6 +122,10 @@ func (s *State) Apply(e Event) Result {
 		return s.heartbeat(e)
 	case EventJobRequeued:
 		return s.requeue(e)
+	case EventWorkflowStarted:
+		return s.startWorkflow(e)
+	case EventTimersFire:
+		return s.fireTimers(e)
 	}
 	// Unreachable for events that passed DecodeEvent or Encode.
 	return Result{Err: errors.New("store: unknown event type " + e.Type)}

@@ -74,7 +74,9 @@ func TestApplyDuplicateSubmit(t *testing.T) {
 }
 
 // randomEvents makes a fixed pseudo-random mix of every event kind over a
-// few ids and two queues. To reach the happy paths, it applies the mix to a
+// few ids and two queues, plus workflows whose steps run in those queues
+// (so acks, nacks and expiries of step jobs advance, fail and compensate
+// them) and timer firings. To reach the happy paths, it applies the mix to a
 // scratch state as it goes and aims most acks, nacks and heartbeats at jobs
 // a lease really handed out. The rest hit wrong attempts, expired leases or
 // unknown ids: the failure paths must be as deterministic as the happy ones.
@@ -93,7 +95,7 @@ func randomEvents(n int, seed int64) []Event {
 			id, attempt = h.ID, h.Attempt
 		}
 		var e Event
-		switch rng.Intn(7) {
+		switch rng.Intn(9) {
 		case 0, 1:
 			e = submitTo(queues[rng.Intn(2)], id, at)
 			e.MaxAttempts = 1 + rng.Intn(3)
@@ -114,11 +116,37 @@ func randomEvents(n int, seed int64) []Event {
 			e = heartbeat(id, attempt, int64(rng.Intn(200)), at)
 		case 6:
 			e = requeue(id, at)
+		case 7:
+			e = randomWorkflow(rng, fmt.Sprintf("w%d", rng.Intn(n/10+1)), at, queues)
+		case 8:
+			e = Event{Type: EventTimersFire, ID: fmt.Sprintf("f%d", i), At: at}
 		}
 		held = append(held, scratch.Apply(e).Jobs...)
 		events = append(events, e)
 	}
 	return events
+}
+
+// randomWorkflow starts a workflow of 1-4 random steps: tasks in the given
+// queues (some with an undo queue, some with few attempts) and short sleeps.
+func randomWorkflow(rng *rand.Rand, id string, at int64, queues []string) Event {
+	var steps []StepDef
+	for k := 0; k < 1+rng.Intn(4); k++ {
+		if rng.Intn(4) == 0 {
+			steps = append(steps, StepDef{Kind: StepSleep, Ms: int64(1 + rng.Intn(100))})
+			continue
+		}
+		st := StepDef{Kind: StepTask, Name: fmt.Sprintf("s%d", k), Queue: queues[rng.Intn(2)], MaxAttempts: 1 + rng.Intn(3)}
+		if rng.Intn(2) == 0 {
+			st.CompensateQueue = queues[rng.Intn(2)]
+		}
+		steps = append(steps, st)
+	}
+	e := Event{Type: EventWorkflowStarted, ID: id, At: at, Name: "wf", Steps: steps, Payload: json.RawMessage(`{"n":1}`)}
+	if rng.Intn(3) == 0 {
+		e.Key = fmt.Sprintf("k%d", rng.Intn(5))
+	}
+	return e
 }
 
 func TestApplyDeterministic(t *testing.T) {
@@ -152,5 +180,9 @@ func TestApplyDeterministic(t *testing.T) {
 	}
 	if outcomes["job_acked/<nil>"] == 0 || outcomes["job_nacked/<nil>"] == 0 {
 		t.Errorf("random mix never acked or nacked successfully: %v", outcomes)
+	}
+	wf := a.WorkflowCounts()
+	if wf[WorkflowCompleted] == 0 || wf[WorkflowFailed]+wf[WorkflowCompensated] == 0 || wf[WorkflowCompensated]+wf[WorkflowCompensating] == 0 {
+		t.Errorf("random mix never completed, failed and compensated workflows: %v", wf)
 	}
 }

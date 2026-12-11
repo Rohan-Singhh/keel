@@ -31,18 +31,27 @@ func (s *State) submit(e Event) Result {
 		AvailableAt:    e.AvailableAt,
 		SubmittedAt:    e.At,
 	}
-	if j.MaxAttempts < 1 {
-		j.MaxAttempts = DefaultMaxAttempts
-	}
 	if j.AvailableAt == 0 {
 		j.AvailableAt = e.At
 	}
+	return Result{Job: s.addJob(j).clone()}
+}
+
+// addJob stores a new pending job and indexes it: open jobs of its queue,
+// and its idempotency key. Used by submit and by the workflow rules, which
+// create step jobs.
+func (s *State) addJob(j *Job) *Job {
+	if j.MaxAttempts < 1 {
+		j.MaxAttempts = DefaultMaxAttempts
+	}
 	s.jobs[j.ID] = j
 	s.openQueue(j.Queue)[j.ID] = j
-	if e.Key != "" {
-		s.keys[keyRef{e.Queue, e.Key}] = j.ID
+	if j.IdempotencyKey != "" {
+		if _, taken := s.keys[keyRef{j.Queue, j.IdempotencyKey}]; !taken {
+			s.keys[keyRef{j.Queue, j.IdempotencyKey}] = j.ID
+		}
 	}
-	return Result{Job: j.clone()}
+	return j
 }
 
 // readyAt is when an open job can next be handed out: a pending job at its
@@ -85,17 +94,20 @@ func (s *State) lease(e Event) Result {
 			j.LastError = "lease expired"
 			s.finish(j, StatusDead)
 			r.Dead = append(r.Dead, j.clone())
+			s.onDead(j, e.At, &r) // a workflow step: fail it
 			continue
 		}
 		if len(r.Jobs) >= e.Max {
 			continue // keep going: later expired jobs may still need burying
 		}
+		expired := j.Status == StatusLeased // available because its lease ran out
 		j.Status = StatusLeased
 		j.Attempt++
 		j.Worker = e.Worker
 		j.LeaseMs = e.LeaseMs
 		j.LeaseUntil = e.At + e.LeaseMs
 		r.Jobs = append(r.Jobs, j.clone())
+		s.onLeased(j, expired, e.At, &r) // a workflow step: record the attempt
 	}
 	return r
 }
@@ -135,7 +147,12 @@ func (s *State) ack(e Event) Result {
 	j.Result = bytes.Clone(e.Result)
 	j.CompletedAt = e.At
 	s.finish(j, StatusDone)
-	return result(j, nil)
+	r := result(j, nil)
+	// A workflow step: in this same Apply, mark it done and enter the next
+	// step. The repeat-ack path above returns before this, so a retried ack
+	// cannot advance a workflow twice.
+	s.onAcked(j, e.At, &r)
+	return r
 }
 
 // nack records a failure. The job is retried at e.RetryAt (chosen by the
@@ -148,7 +165,9 @@ func (s *State) nack(e Event) Result {
 	j.LastError = e.Error
 	if j.outOfAttempts() {
 		s.finish(j, StatusDead)
-		return result(j, nil)
+		r := result(j, nil)
+		s.onDead(j, e.At, &r) // a workflow step: fail it
+		return r
 	}
 	j.Status = StatusPending
 	j.LeaseUntil = 0
@@ -156,7 +175,9 @@ func (s *State) nack(e Event) Result {
 	if j.AvailableAt == 0 {
 		j.AvailableAt = e.At
 	}
-	return result(j, nil)
+	r := result(j, nil)
+	s.onRetry(j, e.At, &r) // a workflow step: record the failed attempt
+	return r
 }
 
 // heartbeat moves the lease deadline to e.At + lease length. A heartbeat
