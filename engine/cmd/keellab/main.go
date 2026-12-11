@@ -75,6 +75,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return runFailover(ctx, args[1:], out)
 	case "chaos":
 		return runChaos(ctx, args[1:], out)
+	case "bench":
+		return runBench(ctx, args[1:], out)
 	default:
 		return fmt.Errorf("unknown command %q; %s", args[0], usage)
 	}
