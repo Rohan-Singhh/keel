@@ -6,6 +6,11 @@
 //   - Give every record back, in order, on Replay.
 //   - On Open, detect a half-written record at the end of the log (a torn
 //     tail, left by a crash mid-write) and cut it off.
+//   - Read records by index (stage 5, for Raft): Open and every append
+//     note where each record is, so a read is one positioned read.
+//   - AppendBatch: several records, contiguous, one sync.
+//   - TruncateAfter(n): delete every record after n (Raft's conflict
+//     truncation), in an order that is safe to crash in at any step.
 //
 // Many callers can Append at once. A single writer goroutine collects
 // whatever requests are waiting, writes them together and syncs the file
@@ -17,5 +22,8 @@
 //     belong to package store.
 //   - Tell a caller "ok" before that caller's record is synced.
 //   - Retry a failed sync. After a sync error the operating system may have
-//     dropped the data, so the log refuses all further appends.
+//     dropped the data, so the log refuses all further appends. A failed
+//     truncation is treated the same way.
+//   - Touch a segment file from any goroutine but the writer's. Reads open
+//     their own handles; truncation runs inside the writer goroutine.
 package wal

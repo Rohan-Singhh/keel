@@ -51,6 +51,14 @@ type Log struct {
 	done     chan struct{} // closed when the writer goroutine has exited
 	closeErr error         // set by the writer before done is closed
 
+	// Where each record is, so Read needs no scan. Written by Open and by
+	// the writer goroutine (after a batch is synced, and by TruncateAfter);
+	// read by Read. locs[i] is record i+1; segs holds the first index of
+	// every segment, ascending.
+	idxMu sync.RWMutex
+	locs  []recordLoc
+	segs  []uint64
+
 	// Owned by the writer goroutine once Open returns.
 	f        *os.File // current (last) segment
 	segFirst uint64   // first index in the current segment
@@ -93,7 +101,12 @@ func Open(dir string, opts Options) (*Log, error) {
 				ErrCorrupt, segmentName(first), first, expected)
 		}
 
-		res, err := scanSegment(path, first, nil)
+		off := int64(segmentHeaderSize)
+		res, err := scanSegment(path, first, func(_ uint64, p []byte) error {
+			l.locs = append(l.locs, recordLoc{off: off, size: uint32(len(p))})
+			off += int64(headerSize + len(p))
+			return nil
+		})
 		if errors.Is(err, errBadHeader) && isLast && fileSize(path) <= segmentHeaderSize {
 			// Crash while creating this segment: it never held a record.
 			if err := os.Remove(path); err != nil {
@@ -115,6 +128,7 @@ func Open(dir string, opts Options) (*Log, error) {
 		}
 		expected = first + res.count
 		lastSize = res.validSize
+		l.segs = append(l.segs, first)
 	}
 
 	if len(firsts) == 0 {
@@ -123,6 +137,7 @@ func Open(dir string, opts Options) (*Log, error) {
 			return nil, err
 		}
 		l.f, l.segFirst, l.segSize = f, 1, segmentHeaderSize
+		l.segs = []uint64{1}
 	} else {
 		first := firsts[len(firsts)-1]
 		f, err := os.OpenFile(filepath.Join(dir, segmentName(first)), os.O_WRONLY, 0)

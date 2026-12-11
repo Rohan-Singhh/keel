@@ -5,17 +5,28 @@ import (
 	"runtime"
 )
 
-// maxBatch caps how many appends one write+sync covers.
+// maxBatch caps how many requests one write+sync covers.
 const maxBatch = 1024
 
+// request is one call waiting for the writer: an append of one or more
+// records, or (truncate true) a TruncateAfter.
 type request struct {
-	payload []byte
-	done    chan result // buffered, size 1
+	payloads [][]byte
+	truncate bool
+	after    uint64      // truncate: keep records 1..after
+	done     chan result // buffered, size 1
 }
 
 type result struct {
-	index uint64
+	index uint64 // append: index of the first record
 	err   error
+}
+
+// recordLoc is where one record sits in its segment: the offset of its
+// header and the length of its payload.
+type recordLoc struct {
+	off  int64
+	size uint32
 }
 
 // Append writes payload as the next record and returns its index once the
@@ -26,43 +37,82 @@ type result struct {
 // disk (for example if the sync failed after the write), so a caller must
 // treat it as "unknown", not "absent".
 func (l *Log) Append(payload []byte) (uint64, error) {
-	if len(payload) == 0 {
+	return l.AppendBatch([][]byte{payload})
+}
+
+// AppendBatch writes payloads as consecutive records and returns the index
+// of the first, once all of them are synced. They are never split by
+// another caller's records and share one sync. Either every payload is
+// valid or nothing is appended. Errors mean what they mean for Append.
+func (l *Log) AppendBatch(payloads [][]byte) (uint64, error) {
+	if len(payloads) == 0 {
 		return 0, ErrEmpty
 	}
-	if len(payload) > MaxPayload {
-		return 0, ErrTooLarge
+	for _, p := range payloads {
+		if len(p) == 0 {
+			return 0, ErrEmpty
+		}
+		if len(p) > MaxPayload {
+			return 0, ErrTooLarge
+		}
 	}
-	done := make(chan result, 1)
+	r := l.send(request{payloads: payloads})
+	return r.index, r.err
+}
 
+// send hands a request to the writer goroutine and waits for its answer.
+func (l *Log) send(req request) result {
+	req.done = make(chan result, 1)
 	l.mu.RLock()
 	if l.closed {
 		l.mu.RUnlock()
-		return 0, ErrClosed
+		return result{err: ErrClosed}
 	}
-	l.requests <- request{payload: payload, done: done}
+	l.requests <- req
 	l.mu.RUnlock()
-
-	r := <-done
-	return r.index, r.err
+	return <-req.done
 }
 
 // run is the writer goroutine: the only code that touches the segment file
 // after Open. It takes one request (waiting if none), then every other
-// request already queued, and commits them as one batch. While a batch is
+// append already queued, and commits them as one batch. While a batch is
 // being synced, new requests queue up and form the next batch, so batches
 // grow by themselves under load.
+//
+// A truncation is never mixed into a batch: appends queued before it are
+// committed first, then it runs on its own, so requests take effect in the
+// order they were sent.
 func (l *Log) run() {
 	defer close(l.done)
 	batch := make([]request, 0, maxBatch)
 	var buf []byte
+	var carry *request // a truncation that ended the previous drain
 
-	for first := range l.requests {
+	for {
+		var first request
+		if carry != nil {
+			first, carry = *carry, nil
+		} else {
+			r, ok := <-l.requests
+			if !ok {
+				break
+			}
+			first = r
+		}
+		if first.truncate {
+			first.done <- result{err: l.truncate(first.after)}
+			continue
+		}
 		batch = append(batch[:0], first)
 	drain:
 		for len(batch) < maxBatch {
 			select {
 			case r, ok := <-l.requests:
 				if !ok {
+					break drain
+				}
+				if r.truncate {
+					carry = &r
 					break drain
 				}
 				batch = append(batch, r)
@@ -77,8 +127,9 @@ func (l *Log) run() {
 
 // commit writes and syncs one batch, then answers every caller in it.
 func (l *Log) commit(batch []request, buf []byte) []byte {
+	var locs []recordLoc
 	if l.failErr == nil {
-		l.failErr = l.writeBatch(batch, &buf)
+		locs, l.failErr = l.writeBatch(batch, &buf)
 	}
 	if l.failErr != nil {
 		for _, r := range batch {
@@ -87,35 +138,44 @@ func (l *Log) commit(batch []request, buf []byte) []byte {
 		return buf
 	}
 	next := l.last.Load() + 1
-	l.last.Store(next + uint64(len(batch)) - 1) // before replying: LastIndex never lags an ack
-	for i, r := range batch {
-		r.done <- result{index: next + uint64(i)}
+	l.idxMu.Lock()
+	l.locs = append(l.locs, locs...)
+	l.idxMu.Unlock()
+	l.last.Store(next + uint64(len(locs)) - 1) // before replying: LastIndex never lags an ack
+	for _, r := range batch {
+		r.done <- result{index: next}
+		next += uint64(len(r.payloads))
 	}
 	return buf
 }
 
 // writeBatch encodes the batch into buf, starting new segments where the
-// current one is full, writes it and syncs once.
-func (l *Log) writeBatch(batch []request, buf *[]byte) error {
+// current one is full, writes it and syncs once. It returns where each
+// record landed.
+func (l *Log) writeBatch(batch []request, buf *[]byte) ([]recordLoc, error) {
 	index := l.last.Load() + 1
+	var locs []recordLoc
 	for _, r := range batch {
-		full := l.segSize+int64(len(*buf)) >= l.opts.SegmentBytes
-		hasRecords := l.segSize+int64(len(*buf)) > segmentHeaderSize
-		if full && hasRecords {
-			if err := l.flush(buf); err != nil {
-				return err
+		for _, p := range r.payloads {
+			full := l.segSize+int64(len(*buf)) >= l.opts.SegmentBytes
+			hasRecords := l.segSize+int64(len(*buf)) > segmentHeaderSize
+			if full && hasRecords {
+				if err := l.flush(buf); err != nil {
+					return nil, err
+				}
+				if err := l.roll(index); err != nil {
+					return nil, err
+				}
 			}
-			if err := l.roll(index); err != nil {
-				return err
-			}
+			locs = append(locs, recordLoc{off: l.segSize + int64(len(*buf)), size: uint32(len(p))})
+			*buf = appendRecord(*buf, p)
+			index++
 		}
-		*buf = appendRecord(*buf, r.payload)
-		index++
 	}
 	if err := l.flush(buf); err != nil {
-		return err
+		return nil, err
 	}
-	return l.sync()
+	return locs, l.sync()
 }
 
 // flush writes buf to the current segment and empties it.
@@ -151,6 +211,9 @@ func (l *Log) roll(first uint64) error {
 		return err
 	}
 	l.f, l.segFirst, l.segSize = f, first, segmentHeaderSize
+	l.idxMu.Lock()
+	l.segs = append(l.segs, first)
+	l.idxMu.Unlock()
 	return syncDir(l.dir)
 }
 
@@ -159,6 +222,9 @@ func (l *Log) finish() error {
 	var err error
 	if l.failErr == nil {
 		err = l.sync()
+	}
+	if l.f == nil { // a failed truncation left no segment open
+		return err
 	}
 	if cerr := l.f.Close(); err == nil {
 		err = cerr
