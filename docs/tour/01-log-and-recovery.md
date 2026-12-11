@@ -63,10 +63,12 @@ On restart, `store.Open` → `wal.Open` (recovery) → `log.Replay` → `DecodeE
 
 From the README, on this laptop:
 
-- **1 writer: 3,750 jobs/s.** Each job waits for its own disk sync, about 0.27 ms.
-- **64 writers: ~95,000 jobs/s, still synced.** While one batch is syncing, the next 60-odd requests pile up and share the next sync. That is group commit: no timer, no tuning, batches grow on their own under load.
+Numbers on a laptop swing 2–3× between runs (the README shows ranges). The *shape* is what matters: compare runs made back to back, never across days.
+
+- **1 writer: 1,000–3,750 jobs/s.** Each job waits for its own disk sync, roughly 0.3–1 ms.
+- **64 writers: 37,000–97,000 jobs/s, still synced.** In every back-to-back comparison, roughly 25–35× the single writer. While one batch is syncing, the next 60-odd requests pile up and share the next sync. That is group commit: no timer, no tuning, batches grow on their own under load.
 - **64 writers without sync: ~70,000 jobs/s — slower.** Surprising, and **not yet explained**. Measured twice with 200,000 jobs, so it is real, but the cause has not been profiled. One suspect: every apply in `Store.Commit` calls `Broadcast`, which wakes every goroutine waiting for its turn, and most go straight back to sleep. That cost happens with sync on too, though, so it cannot be the whole story. Exercise 2 is how you find out. In an interview, "I measured something surprising and here is how I'd find the cause" is a stronger answer than a confident guess.
-- **Crash test: 31,132 acknowledged jobs over 10 kills, 0 lost.** The store held 47 *more* jobs than were acknowledged: they reached the disk, but the process died before telling anyone. That is normal and is why the guarantee is "nothing acknowledged is lost", not "nothing extra appears". Stage 2's idempotency keys deal with the extras.
+- **Crash test: 0 lost in every run.** In one run, 31,132 jobs were acknowledged over 10 kills, and the store held 47 *more* jobs than were acknowledged: they reached the disk, but the process died before telling anyone. That is normal and is why the guarantee is "nothing acknowledged is lost", not "nothing extra appears". Stage 2's idempotency keys deal with the extras.
 
 ## Interview questions
 

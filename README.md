@@ -34,13 +34,15 @@ go run ./cmd/keelctl log dump ../data/demo | head
 
 Laptop: Intel Core i5-11260H, NVMe SSD, Windows 11, Go 1.27.4. Measured 2026-12-11 with `keelctl bench`. Every job is synced to disk before it is acknowledged unless marked otherwise.
 
-| Writers | Jobs | Jobs per second |
+Results on this laptop swing 2–3× between runs minutes apart (the same build measured 3,750 and 1,031 jobs/s with one writer), so ranges are shown. Treat them as rough.
+
+| Writers | Jobs | Jobs per second (low – high seen) |
 |---|---|---|
-| 1 | 20,000 | 3,750 |
-| 8 | 20,000 | 15,500 |
-| 64 | 200,000 | 92,000 – 97,000 |
-| 64, no sync (not durable) | 200,000 | 69,000 – 71,000 |
+| 1 | 20,000 | 1,000 – 3,750 |
+| 8 | 20,000 | 3,600 – 15,500 |
+| 64 | 200,000 | 37,000 – 97,000 |
+| 64, no sync (not durable) | 200,000 | 30,000 – 71,000 |
 
 One writer is limited by one disk sync per job. Many writers share each sync (group commit), so throughput grows with them. Why the no-sync run is slower has not been profiled yet; see the reading guide.
 
-Crash test: 10 rounds of killing the process at a random moment while 8 goroutines commit jobs. Over 31,000 acknowledged jobs, 0 lost.
+Crash test: 10 rounds of killing the process at a random moment while 8 goroutines commit jobs. Runs so far acknowledged between 9,000 and 31,000 jobs each, with 0 lost in every run.
