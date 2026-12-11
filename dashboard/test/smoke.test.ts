@@ -84,6 +84,7 @@ describe("against a real keeld", () => {
       name: "order",
       steps: [{ kind: "task", name: "charge", queue: "pay" }, { kind: "task", name: "email", queue: "mail" }],
       input: { orderId: "o-smoke" },
+      idempotency_key: "o-smoke", // as the shop does; frames carry the key, not the input
     });
     // Fail the charge once, then succeed: the retry must show as attempt 2.
     let lease = await post("/v1/queues/pay/lease", { worker: "w1", max: 1, lease_ms: 5000 });

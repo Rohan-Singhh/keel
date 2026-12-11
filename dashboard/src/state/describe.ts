@@ -9,10 +9,15 @@ export interface Description {
   tone: Tone;
 }
 
-/** "o-1" for an order, else a short id. */
-export function workflowLabel(w: Pick<WorkflowView, "id" | "input">): string {
-  const input = w.input as { orderId?: unknown } | null;
-  return typeof input?.orderId === "string" ? input.orderId : w.id.slice(0, 8);
+/**
+ * "o-1" for an order, else a short id. Event-stream frames leave the input
+ * out (it can be large), so the idempotency key is the fallback: the shop
+ * starts each order with its order id as the key.
+ */
+export function workflowLabel(w: Pick<WorkflowView, "id" | "input" | "idempotency_key">): string {
+  const input = w.input as { orderId?: unknown } | null | undefined;
+  if (typeof input?.orderId === "string") return input.orderId;
+  return w.idempotency_key ?? w.id.slice(0, 8);
 }
 
 /**

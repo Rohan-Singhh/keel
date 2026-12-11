@@ -147,7 +147,8 @@ function rowFromView(view: WorkflowView, prev: WorkflowRow | undefined): Workflo
   const row: WorkflowRow = {
     id: view.id,
     name: view.name,
-    label: workflowLabel(view),
+    // Frames carry no input; keep a label read from a snapshot's input.
+    label: view.input === undefined && prev !== undefined ? prev.label : workflowLabel(view),
     status: view.status,
     currentStep: view.current_step,
     startedAt: view.started_at,

@@ -32,12 +32,13 @@ export interface HistoryEntry {
   error?: string;
 }
 
-/** A workflow. Event-stream frames leave out history (and step payloads). */
+/** A workflow. Event-stream frames leave out history, input, output and step payloads. */
 export interface WorkflowView {
   id: string;
   name: string;
+  idempotency_key?: string;
   status: WorkflowStatus;
-  input: unknown;
+  input?: unknown; // absent in event-stream frames
   error?: string;
   current_step: number;
   steps: StepView[];

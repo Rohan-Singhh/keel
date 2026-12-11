@@ -19,6 +19,14 @@ group("describe", () => {
     });
   });
 
+  // Review fix (stage 4): frames no longer carry the workflow's input, so
+  // the label falls back to the idempotency key (the shop uses the order id).
+  it("labels a frame's workflow by its idempotency key when the input is left out", () => {
+    const { input: _input, ...framed } = order;
+    expect(describe(f("workflow_started", { workflows: [{ ...framed, idempotency_key: "o-7" }] }))).toEqual({ text: "Order o-7 placed", tone: "info" });
+    expect(describe(f("workflow_started", { workflows: [{ ...framed, id: "abcdef123456" }] }))).toEqual({ text: "Order abcdef12 placed", tone: "info" });
+  });
+
   it("says when a step will be retried and when it is dead", () => {
     const wfs = [{ ...order, steps: [{ index: 0, kind: "task" as const, name: "reserve", status: "running" as const }] }];
     expect(describe(f("job_nacked", { job: step(0, 1, { status: "pending", last_error: "out of stock" }), workflows: wfs }))).toEqual({

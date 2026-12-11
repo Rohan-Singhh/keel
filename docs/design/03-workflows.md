@@ -133,7 +133,7 @@ A timer fires up to one tick after `fire_at` (plus commit time). After a restart
 
 A step in JSON: `{"kind":"task","name":"charge","queue":"order.charge","max_attempts":5,"compensate_queue":"order.refund"}` or `{"kind":"sleep","ms":1000}`.
 
-`GET /v1/events` frames gain `workflows` (each changed workflow, without history and without step inputs and results: those can be large and would be repeated on every change; `GET /v1/workflows/{id}` has them) and `created` (jobs the event created). `GET /v1/stats` gains `workflows`: counts per status. Unknown workflow id: 404 `not_found`. Job views gain `workflow_id`, `step` and `compensation` for step jobs.
+`GET /v1/events` frames gain `workflows` (each changed workflow, without history and without step inputs and results: those can be large and would be repeated on every change; `GET /v1/workflows/{id}` has them. After the stage 4 review frames also leave out the workflow's input and output and every job's payload and result, for the same reason) and `created` (jobs the event created). `GET /v1/stats` gains `workflows`: counts per status. Unknown workflow id: 404 `not_found`. Job views gain `workflow_id`, `step` and `compensation` for step jobs.
 
 ## SDK additions (`sdk-ts`)
 

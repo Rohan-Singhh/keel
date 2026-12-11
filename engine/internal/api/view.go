@@ -10,7 +10,7 @@ import (
 type jobView struct {
 	ID             string          `json:"id"`
 	Queue          string          `json:"queue"`
-	Payload        json.RawMessage `json:"payload"`
+	Payload        json.RawMessage `json:"payload,omitempty"` // left out of event-stream frames
 	IdempotencyKey string          `json:"idempotency_key,omitempty"`
 	Status         string          `json:"status"`
 	Attempt        int             `json:"attempt"`
@@ -64,6 +64,23 @@ func viewJobs(jobs []store.Job) []jobView {
 	return out
 }
 
+// frameJob is a job for an event-stream frame: without payload and result,
+// which can be up to 1 MiB each (review fix, stage 4). GET /v1/jobs/{id}
+// has them.
+func frameJob(j store.Job) jobView {
+	v := viewJob(j)
+	v.Payload, v.Result = nil, nil
+	return v
+}
+
+func frameJobs(jobs []store.Job) []jobView {
+	out := make([]jobView, 0, len(jobs))
+	for _, j := range jobs {
+		out = append(out, frameJob(j))
+	}
+	return out
+}
+
 // changeView is one applied event on the event stream.
 type changeView struct {
 	Index     uint64    `json:"index"` // log index
@@ -75,8 +92,10 @@ type changeView struct {
 	Jobs      []jobView `json:"jobs,omitempty"` // lease_requested: jobs handed out
 	Dead      []jobView `json:"dead,omitempty"` // lease_requested: expired on last attempt
 	Duplicate bool      `json:"duplicate,omitempty"`
-	// Workflows the event changed (without history), and jobs it created
-	// (a workflow's next step or undo job).
+	// Workflows the event changed (without input, output, step payloads or
+	// history), and jobs it created (a workflow's next step or undo job).
+	// No job in a frame carries its payload or result: frames go to every
+	// stream reader on every change, so they stay small.
 	Workflows []workflowView `json:"workflows,omitempty"`
 	Created   []jobView      `json:"created,omitempty"`
 	// Error is set when Apply turned the event down (e.g. "store: lease
@@ -90,21 +109,21 @@ func viewChange(c store.Change) changeView {
 		Queue: c.Event.Queue, Duplicate: c.Result.Duplicate,
 	}
 	if c.Result.Job.ID != "" {
-		j := viewJob(c.Result.Job)
+		j := frameJob(c.Result.Job)
 		v.Job = &j
 		v.Queue = j.Queue
 	}
 	if len(c.Result.Jobs) > 0 {
-		v.Jobs = viewJobs(c.Result.Jobs)
+		v.Jobs = frameJobs(c.Result.Jobs)
 	}
 	if len(c.Result.Dead) > 0 {
-		v.Dead = viewJobs(c.Result.Dead)
+		v.Dead = frameJobs(c.Result.Dead)
 	}
 	for _, w := range c.Result.Workflows {
 		v.Workflows = append(v.Workflows, viewWorkflow(w, false))
 	}
 	if len(c.Result.Created) > 0 {
-		v.Created = viewJobs(c.Result.Created)
+		v.Created = frameJobs(c.Result.Created)
 	}
 	if c.Result.Err != nil {
 		v.Error = c.Result.Err.Error()

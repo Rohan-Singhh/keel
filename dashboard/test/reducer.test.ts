@@ -56,6 +56,18 @@ describe("connecting and the snapshot", () => {
     expect(s.feed.map((f) => f.index)).toEqual([5]); // frame 4 was in the snapshot: not news
   });
 
+  // Review fix (stage 4): frames leave the workflow's input out.
+  it("keeps the label a snapshot read from the input when frames carry none", () => {
+    const { input: _input, ...framed } = wf("A", "running", ["done", "running", "pending", "pending"]);
+    const s = run(
+      initialState,
+      { type: "opened" },
+      { type: "snapshot", applied: 4, workflows: [wf("A", "running", ["running", "pending", "pending", "pending"])] },
+      { type: "frame", frame: frame(5, "job_acked", { workflows: [framed] }) },
+    );
+    expect(s.workflows.A!.label).toBe("o-A");
+  });
+
   it("takes attempts and the last error from a snapshot's history", () => {
     const view = wf("A", "running", ["done", "running", "pending", "pending"], 1, {
       history: [

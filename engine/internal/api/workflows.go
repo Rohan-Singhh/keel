@@ -21,7 +21,7 @@ type stepDef struct {
 type startBody struct {
 	Name           string          `json:"name"`
 	Steps          []stepDef       `json:"steps"`
-	Input          json.RawMessage `json:"input"`
+	Input          json.RawMessage `json:"input,omitempty"` // left out of event-stream frames
 	IdempotencyKey string          `json:"idempotency_key"`
 }
 
@@ -74,7 +74,7 @@ type workflowView struct {
 	Name           string          `json:"name"`
 	IdempotencyKey string          `json:"idempotency_key,omitempty"`
 	Status         string          `json:"status"`
-	Input          json.RawMessage `json:"input"`
+	Input          json.RawMessage `json:"input,omitempty"` // left out of event-stream frames
 	Output         json.RawMessage `json:"output,omitempty"`
 	Error          string          `json:"error,omitempty"`
 	// CurrentStep is the step running or sleeping now; len(steps) once

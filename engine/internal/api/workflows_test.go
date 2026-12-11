@@ -149,6 +149,14 @@ func TestEventStreamShowsWorkflows(t *testing.T) {
 		if st := c.Workflows[0].Steps[0]; st.Input != nil || st.Result != nil || st.Status != "running" {
 			t.Fatalf("frame step: %+v", st)
 		}
+		// Review fix (stage 4): nor the workflow's input and output, nor
+		// job payloads and results. The key is there for labels.
+		if wf := c.Workflows[0]; wf.Input != nil || wf.Output != nil || wf.IdempotencyKey != "o-1" {
+			t.Fatalf("frame workflow: input %s output %s key %q", wf.Input, wf.Output, wf.IdempotencyKey)
+		}
+		if j := c.Created[0]; j.Payload != nil || j.Result != nil {
+			t.Fatalf("frame job: payload %s result %s", j.Payload, j.Result)
+		}
 		return
 	}
 	t.Fatalf("no frame: %v", lines.Err())

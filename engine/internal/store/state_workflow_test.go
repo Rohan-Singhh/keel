@@ -150,8 +150,13 @@ func TestWorkflowChangesLeaveOutStepPayloadsAndHistory(t *testing.T) {
 		t.Fatalf("workflows in result: %d", len(r.Workflows))
 	}
 	c := r.Workflows[0]
-	if c.Current != 1 || c.Steps[0].Status != StepDone || c.Steps[1].Status != StepRunning || string(c.Input) != `{"order":7}` {
+	if c.Current != 1 || c.Steps[0].Status != StepDone || c.Steps[1].Status != StepRunning || c.Key != w0Key(s, "W") {
 		t.Fatalf("summary lost the state: %+v", c)
+	}
+	// Review fix (stage 4): the workflow's own input and output can be up
+	// to 1 MiB too, so they stay out of the summary like step payloads.
+	if c.Input != nil || c.Output != nil {
+		t.Fatalf("change carries input %s, output %s", c.Input, c.Output)
 	}
 	for i, st := range c.Steps {
 		if st.Input != nil || st.Result != nil {
@@ -520,4 +525,10 @@ func TestWorkflowCopyIsIndependent(t *testing.T) {
 	if w.Steps[0].Status != StepRunning || w.History[0].Kind != "workflow_started" || string(w.Input) != `{"order":7}` {
 		t.Fatalf("state changed through a copy: %+v", w)
 	}
+}
+
+// w0Key is the idempotency key the workflow was started with.
+func w0Key(s *State, id string) string {
+	w, _ := s.Workflow(id)
+	return w.Key
 }

@@ -176,7 +176,7 @@ func TestNackDeadListAndRequeue(t *testing.T) {
 
 func TestHeartbeat(t *testing.T) {
 	ts := newTestServer(t)
-	id := submitJob(t, ts, `{"queue":"q"}`).ID
+	id := submitJob(t, ts, `{"queue":"q","payload":{"big":"x"}}`).ID
 	_, env := call(t, ts, "POST", "/v1/queues/q/lease", `{"worker":"w","lease_ms":1000}`)
 	first := env.Jobs[0].LeaseUntil
 	time.Sleep(5 * time.Millisecond)
@@ -276,7 +276,7 @@ func TestEventStream(t *testing.T) {
 	lines := bufio.NewScanner(res.Body)
 	lines.Scan() // ": connected" comment, sent at once so the client knows it is subscribed
 
-	id := submitJob(t, ts, `{"queue":"q"}`).ID
+	id := submitJob(t, ts, `{"queue":"q","payload":{"big":"x"}}`).ID
 	call(t, ts, "POST", "/v1/queues/q/lease", `{"worker":"w"}`)
 
 	var got []changeView
@@ -299,6 +299,11 @@ func TestEventStream(t *testing.T) {
 	}
 	if got[1].Type != "lease_requested" || len(got[1].Jobs) != 1 || got[1].Queue != "q" {
 		t.Fatalf("second event: %+v", got[1])
+	}
+	// Review fix (stage 4): payloads (up to 1 MiB) stay out of frames;
+	// GET /v1/jobs/{id} has them.
+	if got[0].Job.Payload != nil || got[1].Jobs[0].Payload != nil {
+		t.Fatalf("frames carry payloads: %s, %s", got[0].Job.Payload, got[1].Jobs[0].Payload)
 	}
 }
 

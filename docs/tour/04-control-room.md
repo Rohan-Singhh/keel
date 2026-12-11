@@ -40,7 +40,7 @@ The page never talks to keeld or the order app directly, so there is no CORS. In
 
 ## Reading order
 
-1. `src/api/types.ts`: what a frame looks like. Note what it does *not* carry: no history, no step payloads (stage 3 removed them from frames).
+1. `src/api/types.ts`: what a frame looks like. Note what it does *not* carry: no history, no step payloads (stage 3 removed them from frames), and no workflow input or output and no job payloads or results (removed after the stage 4 review). An order's label comes from the snapshot's input or, in frames, from the workflow's idempotency key (the shop uses the order id).
 2. `src/api/sse.ts` and `test/sse.test.ts`: twenty lines of parser, and the chunking cases that make it necessary.
 3. `src/state/reducer.ts`, then `test/reducer.test.ts`, side by side. This is the stage. Read the tests as a specification.
 4. `src/state/useEventStream.ts`: where `: connected` triggers the snapshot, and why the order matters.

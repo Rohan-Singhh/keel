@@ -414,16 +414,15 @@ func (r *Result) touched(w *Workflow) {
 	r.Workflows = append(r.Workflows, c)
 }
 
-// clone copies a workflow deeply, so callers cannot change state through
-// its slices.
-// summary is a copy of w without step payloads, step results or history:
-// the part of a workflow that is small and changes on every event. It is
-// what Result.Workflows (and so the event stream) carries; the rest is
-// read with State.Workflow.
+// summary is a copy of w without its input and output, step payloads,
+// step results or history: the part of a workflow that is small and
+// changes on every event. It is what Result.Workflows (and so the event
+// stream) carries; the rest is read with State.Workflow. (Input and output
+// left out after the stage 4 review: each can be up to 1 MiB, and every
+// change of the workflow would repeat them. Key stays, for labels.)
 func (w *Workflow) summary() Workflow {
 	c := *w
-	c.Input = bytes.Clone(w.Input)
-	c.Output = bytes.Clone(w.Output)
+	c.Input, c.Output = nil, nil
 	c.Steps = make([]Step, len(w.Steps))
 	for i, st := range w.Steps {
 		st.Input, st.Result = nil, nil
@@ -433,6 +432,8 @@ func (w *Workflow) summary() Workflow {
 	return c
 }
 
+// clone copies a workflow deeply, so callers cannot change state through
+// its slices.
 func (w *Workflow) clone() Workflow {
 	c := *w
 	c.Input = bytes.Clone(w.Input)
