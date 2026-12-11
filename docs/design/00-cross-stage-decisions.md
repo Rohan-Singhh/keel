@@ -20,6 +20,7 @@ All state lives in `internal/store`, built only by `State.Apply(event)`. Rules f
 - Lease: `queue`, `worker`, `max` jobs, `lease_ms`. Each lease bumps `attempt`. The **lease token is `attempt`**: ack, nack and heartbeat must carry the job id and the attempt they were given; a mismatch or an expired lease is rejected with `lease lost` (409).
 - Nack: either retry at `retry_at` (computed by the service layer: exponential backoff `base·2^(attempt-1)` capped, plus jitter) or, when `attempt >= max_attempts`, status `dead` (dead-letter list).
 - Requeue from dead letter (P1): resets `attempt` to 0 and status to `pending`.
+- A lease that expires on the last attempt (`attempt >= max_attempts`) counts as a failure: the next lease request on that queue moves the job to `dead` instead of leasing it again. (Added in stage 2: without it a crashing worker could push `attempt` past `max_attempts` forever.)
 - Workers get the idempotency key in every delivery. Guarantee stated as **at-least-once delivery + idempotency = effectively-once**.
 
 ## 3. HTTP API
@@ -30,13 +31,14 @@ Endpoints are exactly PRD section 5.5. Additions:
 - `POST /v1/queues/{queue}/lease` takes `wait_ms` (long poll, max 30 s): the server waits until a job may be available or the wait ends.
 - `GET /v1/events` is Server-Sent Events: one `data:` line of JSON per applied event, plus a `cluster` event when roles change (stage 5). `store` exposes a subscribe hook called after each apply; it never blocks Apply (slow subscribers drop events and get a `resync` message).
 - `GET /v1/stats`: counts per queue and status, dead-letter count.
+- `POST /v1/jobs/{id}/requeue` and `GET /v1/queues/{queue}/dead`: requeue from and list the dead-letter list (PRD 5.2 P1). (Added in stage 2: PRD 5.5 has no path for them.)
 - `/lab/*` endpoints exist only when the node starts with `-lab`.
 
 ## 4. TypeScript (stages 2–4, 6)
 
 - Node 24, ES modules, TypeScript strict. **No runtime dependencies** in `sdk-ts` (uses built-in `fetch`). Dev dependencies: `typescript`, `vitest`.
 - npm workspaces at the repo root: `sdk-ts`, `dashboard`, `examples/order-flow`.
-- SDK surface: `new KeelClient({ urls: string[] })`; `client.submit(queue, payload, opts)`, `client.get(id)`, `client.startWorkflow(def, input, opts)`, `client.getWorkflow(id)`; `defineWorkflow(name, steps)`; `new Worker(client, { queue, concurrency, leaseMs })` with `worker.handle(fn)`, `worker.start()`, `worker.stop()`. Handler receives `{ id, payload, attempt, idempotencyKey }`, returns a result or throws. The worker heartbeats at a third of `leaseMs`.
+- SDK surface: `new KeelClient({ urls: string[] })`; `client.submit(queue, payload, opts)`, `client.get(id)`, `client.startWorkflow(def, input, opts)`, `client.getWorkflow(id)`; `defineWorkflow(name, steps)`; `new Worker(client, { queue, concurrency, leaseMs })` with `worker.handle(fn)`, `worker.start()`, `worker.stop()`. Handler receives `{ id, payload, attempt, idempotencyKey }` (the job id when the job was submitted without a key), returns a result or throws. The worker heartbeats at a third of `leaseMs`.
 - Leader following (stage 5): on `421 not leader` with `{"leader": "http://..."}`, or a network error, the client tries the leader / the next URL, with backoff.
 
 ## 5. Workflows (stage 3)
