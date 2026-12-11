@@ -1,7 +1,7 @@
 // The checker: compares what was ordered with what the workflows say and
 // with the side effects in the effects file.
 
-import type { KeelClient, Workflow } from "@keel/sdk";
+import { KeelError, type KeelClient, type Workflow } from "@keel/sdk";
 import { readEffects, type EffectsReport } from "./effects.js";
 import { EXPECTED_EFFECTS } from "./order.js";
 import type { OrderRecord } from "./orders.js";
@@ -139,13 +139,37 @@ export async function verify(client: KeelClient, orders: OrderRecord[], effectsP
   for (;;) {
     const open = orders.filter((o) => !final.has(workflows.get(o.workflowId)?.status ?? ""));
     await mapLimit(open, 16, async (o) => {
-      workflows.set(o.workflowId, await client.getWorkflow(o.workflowId).then(summarize, () => undefined));
+      const s = await fetchSummary((id) => client.getWorkflow(id), o.workflowId);
+      // A fetch that still failed must not wipe a status already seen.
+      if (s !== undefined || !workflows.has(o.workflowId)) workflows.set(o.workflowId, s);
     });
     const stillOpen = orders.some((o) => !final.has(workflows.get(o.workflowId)?.status ?? ""));
     if (!stillOpen || Date.now() >= deadline) break;
     await new Promise((r) => setTimeout(r, 250));
   }
   return tally(orders, workflows, readEffects(effectsPath));
+}
+
+/**
+ * One workflow's summary, or undefined when the node does not know it. A
+ * passing failure (a dropped connection, a node restarting) is retried a
+ * few times first, so it is not counted as a lost order; only a "not
+ * found", or failing every try, answers undefined.
+ */
+export async function fetchSummary(
+  get: (id: string) => Promise<Workflow>,
+  id: string,
+  opts: { tries: number; gapMs: number } = { tries: 3, gapMs: 200 },
+): Promise<WorkflowSummary | undefined> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return summarize(await get(id));
+    } catch (err) {
+      if (err instanceof KeelError && err.code === "not_found") return undefined;
+      if (attempt >= opts.tries) return undefined;
+      await new Promise((r) => setTimeout(r, opts.gapMs * attempt));
+    }
+  }
 }
 
 /** Runs fn over items, at most limit at a time. */

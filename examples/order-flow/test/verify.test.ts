@@ -1,6 +1,7 @@
+import { KeelError, type Workflow } from "@keel/sdk";
 import { describe, expect, it } from "vitest";
 import type { Effect } from "../src/effects.js";
-import { tally, type WorkflowSummary } from "../src/verify.js";
+import { fetchSummary, tally, type WorkflowSummary } from "../src/verify.js";
 
 // Effects with the keys a real run would give: "<workflow>:<step>" and
 // "<workflow>:0:compensate" for the refund.
@@ -89,5 +90,39 @@ describe("tally", () => {
     const effects = [...eff("a", "charge", "reserve", "email", "courier"), ...eff("zz", "charge")];
     const r = tally([order("a")], new Map([["w-a", done("completed")]]), { ...noEffects, effects });
     expect(r).toMatchObject({ completed: 1, strayEffects: 1, duplicated: 0 });
+  });
+});
+
+describe("fetchSummary", () => {
+  const wf = { status: "completed", history: [] } as unknown as Workflow;
+
+  it("retries a passing error instead of counting the order as missing", async () => {
+    let calls = 0;
+    const get = async () => {
+      if (++calls < 3) throw new Error("fetch failed");
+      return wf;
+    };
+    expect(await fetchSummary(get, "w", { tries: 3, gapMs: 0 })).toEqual({ status: "completed", lease_expired: 0 });
+    expect(calls).toBe(3);
+  });
+
+  it("answers missing at once when the node does not know the workflow", async () => {
+    let calls = 0;
+    const get = async (): Promise<Workflow> => {
+      calls++;
+      throw new KeelError(404, "not_found", "workflow not found");
+    };
+    expect(await fetchSummary(get, "w", { tries: 3, gapMs: 0 })).toBeUndefined();
+    expect(calls).toBe(1);
+  });
+
+  it("gives up after the last try", async () => {
+    let calls = 0;
+    const get = async (): Promise<Workflow> => {
+      calls++;
+      throw new Error("connection refused");
+    };
+    expect(await fetchSummary(get, "w", { tries: 3, gapMs: 0 })).toBeUndefined();
+    expect(calls).toBe(3);
   });
 });
