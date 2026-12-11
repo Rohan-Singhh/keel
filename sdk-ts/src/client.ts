@@ -10,12 +10,13 @@ import type {
   WorkflowDef,
 } from "./types.js";
 import { stepToWire, toJob, toStats, toWorkflow, type WireJob, type WireStats, type WireWorkflow } from "./wire.js";
+import { sleep } from "./sleep.js";
 
 /**
  * An error answer from the node: `status` is the HTTP status, `code` the
  * node's error code (`bad_request`, `not_found`, `lease_lost`, `not_dead`,
- * `commit_failed`, `unavailable`), or `bad_response` when the answer is not
- * what the API promises.
+ * `commit_failed`, `not_leader`, `no_leader`), or `bad_response` when the
+ * answer is not what the API promises.
  */
 export class KeelError extends Error {
   readonly status: number;
@@ -31,10 +32,48 @@ export class KeelError extends Error {
 
 export interface ClientOptions {
   /**
-   * Node URLs. Stage 2 has one node and uses only the first; leader
-   * following across several arrives with the cluster (stage 5).
+   * Node URLs: one for a single node, every node for a cluster. Requests
+   * go to the first until a node names the leader or stops answering.
    */
   urls: string[];
+  /**
+   * How long one call keeps trying while there is no leader or nodes are
+   * down, before it throws the last error. Default 10 000 ms.
+   */
+  retryForMs?: number;
+}
+
+/**
+ * Whether a request may be sent again when its outcome is unknown (the
+ * connection dropped after it was sent, or `500 commit_failed`). Safe:
+ * reads, ack, nack, heartbeat, requeue (a repeat gets a lease or state
+ * error, never a second effect), and submit / startWorkflow with an
+ * idempotency key. Not safe: submit / startWorkflow without a key (a
+ * second job), lease (jobs handed to nobody).
+ */
+type Repeat = "safe" | "unsafe";
+
+const BACKOFF_FIRST_MS = 50;
+const BACKOFF_MAX_MS = 1000;
+
+/** Backoff n (0, 1, ...): 50 ms doubling to 1 s, times a jitter in [0.5, 1). */
+function backoff(n: number): number {
+  return Math.min(BACKOFF_MAX_MS, BACKOFF_FIRST_MS * 2 ** n) * (0.5 + Math.random() / 2);
+}
+
+/**
+ * True when fetch failed before the request reached a node (connection
+ * refused, unknown host): the node did not run it, so it is safe to send
+ * anywhere. Anything else (reset, timeout) may have happened after the
+ * node read it.
+ */
+function neverSent(err: unknown): boolean {
+  const notSent = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"]);
+  const cause = (err as { cause?: { code?: string; errors?: { code?: string }[] } }).cause;
+  if (cause === undefined) return false;
+  if (cause.code !== undefined) return notSent.has(cause.code);
+  // Several addresses tried (happy eyeballs): never sent if none connected.
+  return Array.isArray(cause.errors) && cause.errors.length > 0 && cause.errors.every((e) => notSent.has(e.code ?? ""));
 }
 
 /**
@@ -49,25 +88,55 @@ function jobList<P>(res: { jobs?: WireJob[] }): Job<P>[] {
   return res.jobs.map((j) => toJob<P>(j));
 }
 
-/** A thin client for the node's HTTP API. One method per endpoint. */
+/**
+ * A thin client for the node's HTTP API, one method per endpoint, that
+ * follows the leader of a cluster: a `421` names the leader and the call
+ * goes there; a `503` (no leader yet) or a node that does not answer sends
+ * it to the next URL after a backoff. See docs/design/05-cluster.md.
+ */
 export class KeelClient {
-  readonly url: string;
+  private readonly urls: string[];
+  private current = 0; // index into urls, or -1 when leaderURL is set
+  private leaderURL = "";
+  private readonly retryForMs: number;
 
   constructor(opts: ClientOptions) {
-    const first = opts.urls[0];
-    if (first === undefined) throw new Error("KeelClient needs at least one URL");
-    this.url = first.replace(/\/+$/, "");
+    if (opts.urls.length === 0) throw new Error("KeelClient needs at least one URL");
+    this.urls = opts.urls.map(trimURL);
+    this.retryForMs = opts.retryForMs ?? 10_000;
+  }
+
+  /** The URL requests go to now: the last leader named, or a listed URL. */
+  get url(): string {
+    return this.current === -1 ? this.leaderURL : (this.urls[this.current] ?? "");
+  }
+
+  private follow(leader: string): void {
+    const u = trimURL(leader);
+    const i = this.urls.indexOf(u);
+    if (i >= 0) {
+      this.current = i;
+    } else {
+      this.current = -1; // a leader address not in the list: use it as given
+      this.leaderURL = u;
+    }
+  }
+
+  private moveOn(): void {
+    this.current = this.current === -1 ? 0 : (this.current + 1) % this.urls.length;
   }
 
   /** Adds a job. With an idempotency key already used in the queue, returns the first job. */
   async submit<P>(queue: string, payload: P, opts: SubmitOptions = {}): Promise<SubmitResult<P>> {
-    const res = await this.request<{ job: WireJob; duplicate: boolean }>("POST", "/v1/jobs", {
+    const body = {
       queue,
       payload,
       idempotency_key: opts.idempotencyKey,
       max_attempts: opts.maxAttempts,
       delay_ms: opts.delayMs,
-    });
+    };
+    const repeat = opts.idempotencyKey ? "safe" : "unsafe";
+    const res = await this.request<{ job: WireJob; duplicate: boolean }>("POST", "/v1/jobs", body, repeat);
     return { job: toJob<P>(res.job), duplicate: res.duplicate };
   }
 
@@ -82,6 +151,7 @@ export class KeelClient {
       "POST",
       `/v1/queues/${encodeURIComponent(queue)}/lease`,
       { worker: opts.worker, max: opts.max, lease_ms: opts.leaseMs, wait_ms: opts.waitMs },
+      "unsafe",
       opts.signal,
     );
     return jobList<P>(res);
@@ -124,12 +194,9 @@ export class KeelClient {
     input: I,
     opts: StartWorkflowOptions = {},
   ): Promise<StartWorkflowResult<I>> {
-    const res = await this.request<{ workflow: WireWorkflow; duplicate: boolean }>("POST", "/v1/workflows", {
-      name: def.name,
-      steps: def.steps.map(stepToWire),
-      input,
-      idempotency_key: opts.idempotencyKey,
-    });
+    const body = { name: def.name, steps: def.steps.map(stepToWire), input, idempotency_key: opts.idempotencyKey };
+    const repeat = opts.idempotencyKey ? "safe" : "unsafe";
+    const res = await this.request<{ workflow: WireWorkflow; duplicate: boolean }>("POST", "/v1/workflows", body, repeat);
     return { workflow: toWorkflow<I>(res.workflow), duplicate: res.duplicate };
   }
 
@@ -149,19 +216,67 @@ export class KeelClient {
   }
 
   /**
-   * Sends one request. JSON.stringify drops undefined fields, so options the
-   * caller left out are not sent and the node applies its defaults. A
-   * network error (node down) is thrown as is; stage 5 adds retry and
-   * failover.
+   * Sends one request, following the leader (see the class comment) for up
+   * to retryForMs. JSON.stringify drops undefined fields, so options the
+   * caller left out are not sent and the node applies its defaults.
+   *
+   * Sent again: after 421 and 503 (the node did not run it) and after a
+   * connection refused, always; after an unknown outcome (connection lost
+   * once sent, 500 commit_failed) only if `repeat` is "safe". Any other
+   * error answer is thrown at once.
    */
-  private async request<T>(method: string, path: string, body?: object, signal?: AbortSignal): Promise<T> {
+  private async request<T>(method: string, path: string, body?: object, repeat: Repeat = "safe", signal?: AbortSignal): Promise<T> {
     const init: RequestInit = { method };
     if (body !== undefined) {
       init.body = JSON.stringify(body);
       init.headers = { "content-type": "application/json" };
     }
     if (signal !== undefined) init.signal = signal;
-    const res = await fetch(this.url + path, init);
+    const deadline = Date.now() + this.retryForMs;
+    let tries = 0; // backoffs taken so far
+    let redirects = 0; // 421s in a row
+
+    for (;;) {
+      let lastErr: unknown;
+      try {
+        return await this.send<T>(this.url + path, init);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        lastErr = err;
+        if (err instanceof KeelError) {
+          const leader = (err as KeelError & { leader?: string }).leader;
+          if (err.status === 421 && err.code === "not_leader" && leader) {
+            this.follow(leader);
+            // The first redirect goes at once; more in a row mean the nodes
+            // disagree (an election is under way), so back off.
+            if (redirects++ === 0) continue;
+          } else if (err.status === 503 && err.code === "no_leader") {
+            this.moveOn();
+          } else if (err.status === 500 && err.code === "commit_failed" && repeat === "safe") {
+            // Stay: if this node is no longer leader it will say so.
+          } else {
+            throw err;
+          }
+        } else if (neverSent(err)) {
+          this.moveOn();
+        } else if (repeat === "safe") {
+          this.moveOn();
+        } else {
+          this.moveOn(); // that node is likely gone; the next call starts elsewhere
+          throw err;
+        }
+      }
+      if (lastErr instanceof KeelError && lastErr.status !== 421) redirects = 0;
+      const wait = backoff(tries++);
+      if (Date.now() + wait > deadline) throw lastErr;
+      await sleep(wait, signal ?? new AbortController().signal);
+      if (signal?.aborted) throw signal.reason;
+    }
+  }
+
+  /** One HTTP exchange; an error answer becomes a KeelError (with `leader` on a 421). */
+  private async send<T>(url: string, init: RequestInit): Promise<T> {
+    const res = await fetch(url, init);
     const text = await res.text();
     let data: unknown;
     try {
@@ -170,9 +285,15 @@ export class KeelClient {
       throw new KeelError(res.status, "bad_response", `node answered with non-JSON: ${text.slice(0, 200)}`);
     }
     if (!res.ok) {
-      const e = data as { error?: string; code?: string };
-      throw new KeelError(res.status, e.code ?? "http_error", e.error ?? res.statusText);
+      const e = data as { error?: string; code?: string; leader?: string };
+      const err = new KeelError(res.status, e.code ?? "http_error", e.error ?? res.statusText);
+      if (e.leader !== undefined) Object.assign(err, { leader: e.leader });
+      throw err;
     }
     return data as T;
   }
+}
+
+function trimURL(u: string): string {
+  return u.replace(/\/+$/, "");
 }
