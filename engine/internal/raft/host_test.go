@@ -276,3 +276,62 @@ func TestHostsCreatedTogetherDrawDifferentTimeouts(t *testing.T) {
 		t.Fatalf("two hosts drew the same random numbers %d times out of 20", same)
 	}
 }
+
+// Review fix, stage 6: a proposal still queued when the host closes was
+// never resolved. Its caller waited CommitTimeout and got ErrTimeout
+// ("outcome unknown") for an entry that was never appended. It must get
+// ErrClosed at once.
+func TestHostCloseResolvesQueuedProposals(t *testing.T) {
+	h, err := NewHost(HostConfig{ID: "a", Peers: []string{"b", "c"}, Storage: NewMemStorage(),
+		Transport: memTransport{}, Apply: func(uint64, []byte) any { return nil }, CommitTimeout: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Not started: nothing takes proposals off the queue, as if the batcher
+	// had already exited.
+	errs := make(chan error, 3)
+	for i := 0; i < 3; i++ {
+		go func() {
+			_, err := h.Propose(context.Background(), []byte("x"))
+			errs <- err
+		}()
+	}
+	waitFor(t, "3 queued proposals", func() bool { return len(h.proposals) == 3 })
+	h.Close()
+	for i := 0; i < 3; i++ {
+		select {
+		case err := <-errs:
+			if !errors.Is(err, ErrClosed) {
+				t.Fatalf("proposal %d: %v, want ErrClosed", i, err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("proposal %d still waiting after Close", i)
+		}
+	}
+}
+
+// The batcher resolves what is left in its queue when it exits, so no
+// caller learns it only from the stop signal racing its result.
+func TestHostBatcherDrainsItsQueueOnExit(t *testing.T) {
+	h, err := NewHost(HostConfig{ID: "a", Peers: []string{"b", "c"}, Storage: NewMemStorage(),
+		Transport: memTransport{}, Apply: func(uint64, []byte) any { return nil }, CommitTimeout: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := proposal{data: []byte("x"), fut: newFuture()}
+	h.proposals <- p
+	h.mu.Lock()
+	h.closed = true // as Close does, before it closes stop
+	h.mu.Unlock()
+	close(h.stop)
+	h.wg.Add(1)
+	h.batchLoop() // returns at once: stop is closed
+	select {
+	case r := <-p.fut.done:
+		if !errors.Is(r.err, ErrClosed) {
+			t.Fatalf("queued proposal: %v, want ErrClosed", r.err)
+		}
+	default:
+		t.Fatal("queued proposal left unresolved when the batcher exited")
+	}
+}

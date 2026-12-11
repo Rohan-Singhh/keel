@@ -179,6 +179,16 @@ func (h *Host) Propose(ctx context.Context, data []byte) (any, error) {
 	select {
 	case r := <-p.fut.done:
 		return r.value, r.err
+	case <-h.stop:
+		// Closed. A result that is already there wins; otherwise the
+		// proposal was still queued (never appended) or Close failed it.
+		select {
+		case r := <-p.fut.done:
+			return r.value, r.err
+		default:
+			h.forget(p.fut)
+			return nil, ErrClosed
+		}
 	case <-timer.C:
 		h.forget(p.fut)
 		return nil, ErrTimeout
@@ -279,6 +289,7 @@ func (h *Host) batchLoop() {
 	for {
 		select {
 		case <-h.stop:
+			h.failQueued()
 			return
 		case p := <-h.proposals:
 			batch = append(batch[:0], p)
@@ -293,6 +304,21 @@ func (h *Host) batchLoop() {
 			}
 		}
 		h.proposeBatch(batch)
+	}
+}
+
+// failQueued resolves every proposal still in the queue with ErrClosed:
+// none was appended. (Review fix, stage 6: they used to wait for
+// CommitTimeout and report ErrTimeout, "outcome unknown", for an entry
+// that never existed.)
+func (h *Host) failQueued() {
+	for {
+		select {
+		case p := <-h.proposals:
+			p.fut.resolve(nil, ErrClosed)
+		default:
+			return
+		}
 	}
 }
 
