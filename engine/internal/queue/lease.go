@@ -32,7 +32,7 @@ type LeaseRequest struct {
 // idle worker costs no disk writes. The wait is measured in real time; the
 // ready time comes from the injected clock.
 func (s *Service) Lease(ctx context.Context, req LeaseRequest) ([]store.Job, error) {
-	if err := checkQueue(req.Queue); err != nil {
+	if err := CheckQueue(req.Queue); err != nil {
 		return nil, err
 	}
 	if req.Worker == "" || len(req.Worker) > MaxKeyBytes {

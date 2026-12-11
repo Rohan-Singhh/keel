@@ -38,7 +38,9 @@ func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 }
 
-func checkQueue(q string) error {
+// CheckQueue checks a queue name. Exported for the workflow service, whose
+// steps name queues.
+func CheckQueue(q string) error {
 	if !queueName.MatchString(q) {
 		return invalid("queue must be 1-128 characters of A-Z a-z 0-9 . _ -")
 	}

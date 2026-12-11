@@ -1,0 +1,171 @@
+package workflow
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Rohan-Singhh/keel/engine/internal/queue"
+	"github.com/Rohan-Singhh/keel/engine/internal/store"
+	"github.com/Rohan-Singhh/keel/engine/internal/wal"
+)
+
+// fakeClock is a clock the test moves by hand.
+type fakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+// newTestService opens a store and a service with a fake clock. tick < 0
+// turns the ticker off, so the test drives FireDue by hand.
+func newTestService(t *testing.T, tick time.Duration) (*Service, *store.Store, *fakeClock) {
+	t.Helper()
+	st, err := store.Open(t.TempDir(), store.Options{WAL: wal.Options{NoSync: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := &fakeClock{now: time.UnixMilli(1_000_000)}
+	n := 0
+	var mu sync.Mutex
+	svc := New(st, Options{
+		Now:       clock.Now,
+		TickEvery: tick,
+		NewID: func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			n++
+			return fmt.Sprintf("wf%04d", n)
+		},
+	})
+	t.Cleanup(func() {
+		svc.Close()
+		st.Close()
+	})
+	return svc, st, clock
+}
+
+func task(name, q string) store.StepDef {
+	return store.StepDef{Kind: store.StepTask, Name: name, Queue: q}
+}
+
+func TestStartValidation(t *testing.T) {
+	svc, _, _ := newTestService(t, -1)
+	ok := []store.StepDef{task("a", "q")}
+	tooMany := make([]store.StepDef, MaxSteps+1)
+	for i := range tooMany {
+		tooMany[i] = task("a", "q")
+	}
+	bad := map[string]StartRequest{
+		"empty name":         {Name: "", Steps: ok},
+		"bad name":           {Name: "has space", Steps: ok},
+		"no steps":           {Name: "n"},
+		"too many steps":     {Name: "n", Steps: tooMany},
+		"unknown kind":       {Name: "n", Steps: []store.StepDef{{Kind: "jump"}}},
+		"task without name":  {Name: "n", Steps: []store.StepDef{{Kind: store.StepTask, Queue: "q"}}},
+		"task bad queue":     {Name: "n", Steps: []store.StepDef{task("a", "bad queue")}},
+		"task bad undo":      {Name: "n", Steps: []store.StepDef{{Kind: store.StepTask, Name: "a", Queue: "q", CompensateQueue: "no/slash"}}},
+		"task attempts":      {Name: "n", Steps: []store.StepDef{{Kind: store.StepTask, Name: "a", Queue: "q", MaxAttempts: 101}}},
+		"task with ms":       {Name: "n", Steps: []store.StepDef{{Kind: store.StepTask, Name: "a", Queue: "q", Ms: 5}}},
+		"sleep zero":         {Name: "n", Steps: []store.StepDef{{Kind: store.StepSleep}}},
+		"sleep too long":     {Name: "n", Steps: []store.StepDef{{Kind: store.StepSleep, Ms: queue.MaxDelayMs + 1}}},
+		"sleep with queue":   {Name: "n", Steps: []store.StepDef{{Kind: store.StepSleep, Ms: 5, Queue: "q"}}},
+		"input not object":   {Name: "n", Steps: ok, Input: json.RawMessage(`[1]`)},
+		"input not JSON":     {Name: "n", Steps: ok, Input: json.RawMessage(`{`)},
+		"key too long":       {Name: "n", Steps: ok, IdempotencyKey: strings.Repeat("k", queue.MaxKeyBytes+1)},
+		"step name too long": {Name: "n", Steps: []store.StepDef{task(strings.Repeat("a", 129), "q")}},
+	}
+	for name, req := range bad {
+		if _, _, err := svc.Start(req); !errors.Is(err, queue.ErrInvalid) {
+			t.Errorf("%s: err = %v, want ErrInvalid", name, err)
+		}
+	}
+}
+
+func TestStartGetAndDuplicate(t *testing.T) {
+	svc, _, clock := newTestService(t, -1)
+	w, dup, err := svc.Start(StartRequest{Name: "order", Steps: []store.StepDef{task("charge", "pay")}, IdempotencyKey: "o-1"})
+	if err != nil || dup || w.ID != "wf0001" || w.Status != store.WorkflowRunning || w.StartedAt != clock.Now().UnixMilli() {
+		t.Fatalf("start: %+v %v %v", w, dup, err)
+	}
+	if string(w.Input) != "{}" {
+		t.Fatalf("no input should mean {}, got %s", w.Input)
+	}
+	again, dup, err := svc.Start(StartRequest{Name: "order", Steps: []store.StepDef{task("charge", "pay")}, IdempotencyKey: "o-1"})
+	if err != nil || !dup || again.ID != w.ID {
+		t.Fatalf("duplicate: %+v %v %v", again, dup, err)
+	}
+	got, err := svc.Get(w.ID)
+	if err != nil || got.ID != w.ID || got.Steps[0].JobID != w.ID+"-s0" {
+		t.Fatalf("get: %+v %v", got, err)
+	}
+	if _, err := svc.Get("nope"); !errors.Is(err, store.ErrWorkflowNotFound) {
+		t.Fatalf("get unknown: %v", err)
+	}
+}
+
+func TestFireDueFollowsTheClock(t *testing.T) {
+	svc, st, clock := newTestService(t, -1)
+	w, _, err := svc.Start(StartRequest{Name: "n", Steps: []store.StepDef{{Kind: store.StepSleep, Ms: 1000}, task("after", "q")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := st.LastIndex()
+	clock.Advance(999 * time.Millisecond)
+	if n, err := svc.FireDue(); n != 0 || err != nil {
+		t.Fatalf("FireDue before due: %d %v", n, err)
+	}
+	if st.LastIndex() != before {
+		t.Fatal("a tick with nothing due wrote to the log")
+	}
+	clock.Advance(time.Millisecond)
+	if n, err := svc.FireDue(); n != 1 || err != nil {
+		t.Fatalf("FireDue when due: %d %v", n, err)
+	}
+	got, _ := svc.Get(w.ID)
+	if got.Current != 1 || got.Steps[0].Status != store.StepDone || got.Steps[1].Status != store.StepRunning {
+		t.Fatalf("after fire: %+v", got)
+	}
+}
+
+// The real ticker against the fake clock: the timer fires once the clock
+// passes fire_at, not before.
+func TestTickerFiresDueTimers(t *testing.T) {
+	svc, st, clock := newTestService(t, 5*time.Millisecond)
+	w, _, err := svc.Start(StartRequest{Name: "n", Steps: []store.StepDef{{Kind: store.StepSleep, Ms: 500}, task("after", "q")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := st.LastIndex()
+	time.Sleep(50 * time.Millisecond) // many ticks, nothing due
+	if st.LastIndex() != before {
+		t.Fatalf("idle ticks wrote %d records", st.LastIndex()-before)
+	}
+	clock.Advance(500 * time.Millisecond)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		got, _ := svc.Get(w.ID)
+		if got.Current == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("ticker did not fire the timer: %+v", got)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

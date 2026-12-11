@@ -89,7 +89,7 @@ type SubmitRequest struct {
 // idempotency key, that job is returned with duplicate true and nothing new
 // is created.
 func (s *Service) Submit(req SubmitRequest) (job store.Job, duplicate bool, err error) {
-	if err := checkQueue(req.Queue); err != nil {
+	if err := CheckQueue(req.Queue); err != nil {
 		return store.Job{}, false, err
 	}
 	if err := checkJSON("payload", req.Payload); err != nil {
@@ -192,7 +192,7 @@ const DeadListLimit = 100
 
 // Dead lists up to DeadListLimit dead jobs of a queue, oldest first.
 func (s *Service) Dead(queue string) ([]store.Job, error) {
-	if err := checkQueue(queue); err != nil {
+	if err := CheckQueue(queue); err != nil {
 		return nil, err
 	}
 	return s.store.DeadJobs(queue, DeadListLimit), nil

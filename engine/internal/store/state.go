@@ -60,6 +60,8 @@ var (
 	ErrLeaseLost = errors.New("store: lease lost")
 	// ErrNotDead: requeue of a job that is not in the dead-letter list.
 	ErrNotDead = errors.New("store: job is not dead")
+	// ErrWorkflowNotFound: a read named a workflow that does not exist.
+	ErrWorkflowNotFound = errors.New("store: workflow not found")
 )
 
 // Result is what applying one event did. A non-nil Err means the event is in
