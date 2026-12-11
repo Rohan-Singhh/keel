@@ -14,6 +14,14 @@
 // or `node <script>`), so killing a child kills that program on Windows
 // too, with no grandchildren left behind. Ports can be changed with
 // KEEL_PORT, SHOP_PORT and DASHBOARD_PORT.
+//
+// Parent watch: the script stops if the process that started it goes away
+// (on Windows a killed parent sends no signal, so it checks once a second).
+// Under `npm run demo:one` that parent is the shell npm started (cmd.exe on
+// Windows, sh elsewhere), not npm itself: killing npm outright may leave
+// that shell, and so this script, running. Ctrl-C reaches all of them.
+// Run `node scripts/demo-one.mjs` directly to have the watch follow your
+// terminal.
 
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
@@ -51,6 +59,9 @@ let stopping = false;
 /** Starts a program, prefixes its output with its name, resolves once `ready` shows up. */
 function start(name, cmd, args, { cwd = root, env = {}, ready }) {
   return new Promise((resolve, reject) => {
+    // Review fix (stage 4): Ctrl-C while the previous child printed its
+    // ready line must not start one more child after stopAll looked.
+    if (stopping) return reject(new Error("stopping"));
     const child = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
     children.push({ name, child });
     let seen = "";
@@ -79,12 +90,19 @@ function start(name, cmd, args, { cwd = root, env = {}, ready }) {
   });
 }
 
-/** Kills every child (newest first) and waits until each has exited. */
+const running = (child) => child.exitCode === null && child.signalCode === null;
+
+/**
+ * Kills every child (newest first) and waits until each has exited. Loops
+ * until none is left running, so a child spawned while it was stopping the
+ * others is stopped too.
+ */
 async function stopAll(code) {
   if (stopping) return;
   stopping = true;
-  for (const { child } of children.toReversed()) {
-    if (child.exitCode === null && child.signalCode === null) {
+  for (let left = children.filter((c) => running(c.child)); left.length > 0; left = children.filter((c) => running(c.child))) {
+    for (const { child } of left.toReversed()) {
+      if (!running(child)) continue;
       const exited = new Promise((r) => child.once("exit", r));
       child.kill(); // SIGTERM; TerminateProcess on Windows
       await exited;
@@ -98,12 +116,14 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => void stop
 // If whatever started this script is killed outright (on Windows a killed
 // parent sends no signal), stop too, rather than leave four programs
 // holding the ports. process.kill(pid, 0) only checks the pid exists.
+// EPERM means the process exists but we may not signal it: alive. Only
+// ESRCH (no such process) means it is gone (review fix, stage 4).
 const parent = process.ppid;
 setInterval(() => {
   try {
     process.kill(parent, 0);
-  } catch {
-    void stopAll(0);
+  } catch (err) {
+    if (err.code === "ESRCH") void stopAll(0);
   }
 }, 1000).unref();
 
@@ -117,13 +137,12 @@ try {
     env: { KEEL_URL: keelUrl, SHOP_URL: shopUrl, DASHBOARD_PORT: dashboardPort },
     ready: /ready in/,
   });
-} catch (err) {
-  console.error(`demo:one: ${err.message}`);
-  await stopAll(1);
-}
-
-console.log(`
+  console.log(`
 Control room: http://127.0.0.1:${dashboardPort}
 Shop:         ${shopUrl}
 Press Ctrl-C to stop keeld, the app, the workers and the dashboard.
 `);
+} catch (err) {
+  if (!stopping) console.error(`demo:one: ${err.message}`);
+  await stopAll(1);
+}
