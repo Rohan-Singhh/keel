@@ -68,6 +68,21 @@ func (s *server) getWorkflow(w http.ResponseWriter, r *http.Request) {
 	}{viewWorkflow(wf, true)})
 }
 
+// findWorkflow: GET /v1/workflows?name=N&idempotency_key=K, the workflow
+// started under that name and key, or 404. Asked by a client whose start
+// had an unknown outcome (the answer was lost when a leader died).
+func (s *server) findWorkflow(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	wf, err := s.Workflow.FindByKey(q.Get("name"), q.Get("idempotency_key"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Workflow workflowView `json:"workflow"`
+	}{viewWorkflow(wf, true)})
+}
+
 // workflowView is a workflow as the API shows it. Times are Unix ms.
 type workflowView struct {
 	ID             string          `json:"id"`

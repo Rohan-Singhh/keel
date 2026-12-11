@@ -109,6 +109,7 @@ var gated = [][2]string{
 	{"POST", "/v1/workflows"},
 	{"GET", "/v1/jobs/j1"},
 	{"GET", "/v1/workflows/w1"},
+	{"GET", "/v1/workflows?name=order&idempotency_key=o-1"},
 	{"GET", "/v1/queues/q/dead"},
 }
 

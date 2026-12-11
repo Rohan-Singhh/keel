@@ -206,6 +206,23 @@ export class KeelClient {
     return toWorkflow<I>(res.workflow);
   }
 
+  /**
+   * The workflow started under this name with this idempotency key, or
+   * undefined if there is none. Answers "did my start happen?" after a
+   * startWorkflow whose outcome was unknown (it threw after the node may
+   * have committed it).
+   */
+  async findWorkflow<I = unknown>(name: string, idempotencyKey: string): Promise<Workflow<I> | undefined> {
+    const q = new URLSearchParams({ name, idempotency_key: idempotencyKey });
+    try {
+      const res = await this.request<{ workflow: WireWorkflow }>("GET", `/v1/workflows?${q}`);
+      return toWorkflow<I>(res.workflow);
+    } catch (err) {
+      if (err instanceof KeelError && err.code === "not_found") return undefined;
+      throw err;
+    }
+  }
+
   async stats(): Promise<Stats> {
     return toStats(await this.request<WireStats>("GET", "/v1/stats"));
   }

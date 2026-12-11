@@ -172,6 +172,14 @@ func (s *Store) Workflow(id string) (Workflow, bool) {
 	return s.state.Workflow(id)
 }
 
+// WorkflowByKey returns a copy of the workflow started under name with
+// idempotency key key.
+func (s *Store) WorkflowByKey(name, key string) (Workflow, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state.WorkflowByKey(name, key)
+}
+
 // NextTimer returns the earliest fire_at of any timer; false if none. A
 // hint for when to commit timers_fire: Apply decides which timers fire.
 func (s *Store) NextTimer() (int64, bool) {

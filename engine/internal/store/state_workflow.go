@@ -457,6 +457,21 @@ func (s *State) Workflow(id string) (Workflow, bool) {
 	return w.clone(), true
 }
 
+// WorkflowByKey returns a copy of the workflow started under name with
+// idempotency key key. A client whose start had an unknown outcome (the
+// leader died before answering) uses it to learn whether the start
+// happened. An empty key names no workflow.
+func (s *State) WorkflowByKey(name, key string) (Workflow, bool) {
+	if key == "" {
+		return Workflow{}, false
+	}
+	id, ok := s.wfKeys[nameKey{name, key}]
+	if !ok {
+		return Workflow{}, false
+	}
+	return s.Workflow(id)
+}
+
 // WorkflowCounts returns how many workflows are in each status. Scans every
 // workflow.
 func (s *State) WorkflowCounts() map[WorkflowStatus]int {

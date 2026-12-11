@@ -154,6 +154,20 @@ func (s *Service) Get(id string) (store.Workflow, error) {
 	return w, nil
 }
 
+// FindByKey returns the workflow started under name with idempotency key
+// key, or ErrWorkflowNotFound. It answers "did my start happen?" after a
+// start whose outcome was unknown.
+func (s *Service) FindByKey(name, key string) (store.Workflow, error) {
+	if name == "" || key == "" {
+		return store.Workflow{}, invalid("name and idempotency_key are both needed")
+	}
+	w, ok := s.store.WorkflowByKey(name, key)
+	if !ok {
+		return store.Workflow{}, store.ErrWorkflowNotFound
+	}
+	return w, nil
+}
+
 // Counts returns how many workflows are in each status.
 func (s *Service) Counts() map[store.WorkflowStatus]int { return s.store.WorkflowCounts() }
 

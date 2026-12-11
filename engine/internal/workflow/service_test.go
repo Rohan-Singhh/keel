@@ -230,3 +230,24 @@ func TestCommitErrorKeepsItsCause(t *testing.T) {
 		t.Fatalf("Start error %v: want both ErrCommit and the cause", err)
 	}
 }
+
+func TestFindByKey(t *testing.T) {
+	svc, _, _ := newTestService(t, -1)
+	w, _, err := svc.Start(StartRequest{Name: "order", Steps: []store.StepDef{task("charge", "pay")}, IdempotencyKey: "o-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.FindByKey("order", "o-1")
+	if err != nil || got.ID != w.ID {
+		t.Fatalf("find o-1: %+v %v", got, err)
+	}
+	if _, err := svc.FindByKey("order", "o-2"); !errors.Is(err, store.ErrWorkflowNotFound) {
+		t.Fatalf("find o-2: %v", err)
+	}
+	if _, err := svc.FindByKey("", "o-1"); !errors.Is(err, queue.ErrInvalid) {
+		t.Fatalf("find without a name: %v", err)
+	}
+	if _, err := svc.FindByKey("order", ""); !errors.Is(err, queue.ErrInvalid) {
+		t.Fatalf("find without a key: %v", err)
+	}
+}

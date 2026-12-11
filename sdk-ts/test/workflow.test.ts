@@ -71,6 +71,17 @@ describe("workflows", () => {
     expect(err).toMatchObject({ status: 404, code: "not_found" });
   });
 
+  it("finds a workflow by name and idempotency key, or answers undefined", async () => {
+    const q = freshQueue("wf-find");
+    const def = defineWorkflow("find-test", [{ kind: "task", name: "only", queue: q }]);
+    const key = `k-${Date.now()}`;
+    expect(await client.findWorkflow(def.name, key)).toBeUndefined();
+    const { workflow } = await client.startWorkflow(def, { orderId: 1 }, { idempotencyKey: key });
+    const found = await client.findWorkflow(def.name, key);
+    expect(found).toMatchObject({ id: workflow.id, name: "find-test", idempotencyKey: key, input: { orderId: 1 } });
+    expect(await client.findWorkflow("another-name", key)).toBeUndefined();
+  });
+
   it("runs every step in order, carrying results forward, through a sleep", async () => {
     const pay = freshQueue("wf-pay");
     const mail = freshQueue("wf-mail");

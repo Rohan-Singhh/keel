@@ -532,3 +532,27 @@ func w0Key(s *State, id string) string {
 	w, _ := s.Workflow(id)
 	return w.Key
 }
+
+func TestWorkflowByKeyFindsTheWorkflowStartedUnderThatKey(t *testing.T) {
+	s := NewState()
+	e := startWF("wf1", 1, task("charge", "pay"))
+	e.Key = "o-1"
+	s.Apply(e)
+	other := startWF("wf2", 2, task("charge", "pay"))
+	other.Name, other.Key = "refund", "o-1" // same key, another name: a different workflow
+	s.Apply(other)
+
+	w, ok := s.WorkflowByKey("order", "o-1")
+	if !ok || w.ID != "wf1" {
+		t.Fatalf("order/o-1: %+v %v", w, ok)
+	}
+	if w, ok := s.WorkflowByKey("refund", "o-1"); !ok || w.ID != "wf2" {
+		t.Fatalf("refund/o-1: %+v %v", w, ok)
+	}
+	if _, ok := s.WorkflowByKey("order", "o-2"); ok {
+		t.Fatal("o-2 was never started")
+	}
+	if _, ok := s.WorkflowByKey("order", ""); ok {
+		t.Fatal("an empty key names no workflow")
+	}
+}

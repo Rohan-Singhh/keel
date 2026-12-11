@@ -58,6 +58,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /v1/queues/{queue}/dead", s.leaderOnly(s.dead))
 	mux.HandleFunc("POST /v1/workflows", s.leaderOnly(s.startWorkflow))
 	mux.HandleFunc("GET /v1/workflows/{id}", s.leaderOnly(s.getWorkflow))
+	mux.HandleFunc("GET /v1/workflows", s.leaderOnly(s.findWorkflow))
 	// Node-local views: every node answers with what it sees.
 	mux.HandleFunc("GET /v1/stats", s.stats)
 	mux.HandleFunc("GET /v1/cluster", s.cluster)

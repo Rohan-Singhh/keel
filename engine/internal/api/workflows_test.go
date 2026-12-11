@@ -161,3 +161,21 @@ func TestEventStreamShowsWorkflows(t *testing.T) {
 	}
 	t.Fatalf("no frame: %v", lines.Err())
 }
+
+// A client that lost the answer to a start (the leader died mid-commit)
+// asks by name and idempotency key whether the workflow exists.
+func TestFindWorkflowByKey(t *testing.T) {
+	ts := newTestServer(t)
+	_, env := call(t, ts, "POST", "/v1/workflows", orderBody)
+	id := env.Workflow.ID
+	code, env := call(t, ts, "GET", "/v1/workflows?name=order&idempotency_key=o-1", "")
+	if code != 200 || env.Workflow.ID != id || env.Workflow.IdempotencyKey != "o-1" || len(env.Workflow.History) == 0 {
+		t.Fatalf("find o-1: %d %+v", code, env.Workflow)
+	}
+	if code, env := call(t, ts, "GET", "/v1/workflows?name=order&idempotency_key=o-2", ""); code != 404 || env.Code != "not_found" {
+		t.Fatalf("find o-2: %d %+v", code, env)
+	}
+	if code, env := call(t, ts, "GET", "/v1/workflows?name=order", ""); code != 400 || env.Code != "bad_request" {
+		t.Fatalf("find without a key: %d %+v", code, env)
+	}
+}
