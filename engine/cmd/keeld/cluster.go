@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -105,17 +104,4 @@ func (n *clusterNode) close() {
 	n.Transport.Close()
 	n.Store.Close()
 	n.storage.Close()
-}
-
-// waitForParent returns a channel closed when process ppid exits (0: never).
-func waitForParent(ctx context.Context, ppid int) <-chan struct{} {
-	done := make(chan struct{})
-	if ppid <= 0 {
-		return done
-	}
-	go func() {
-		watchParent(ctx, ppid)
-		close(done)
-	}()
-	return done
 }

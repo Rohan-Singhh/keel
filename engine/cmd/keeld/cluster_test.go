@@ -188,3 +188,33 @@ func TestBadPeers(t *testing.T) {
 		}
 	}
 }
+
+// -block starts a node with peers already cut off: keellab restarts a cut
+// node this way, so it never hears its peers between start and re-cut.
+func TestBlockFlag(t *testing.T) {
+	addrs := freeAddrs(t, 3)
+	peers := fmt.Sprintf("n1=http://%s,n2=http://%s,n3=http://%s", addrs[0], addrs[1], addrs[2])
+	for _, bad := range [][]string{{"-block", "n2"}, {"-lab", "-block", "n9"}, {"-lab", "-block", "n1"}} {
+		args := append([]string{"-id", "n1", "-peers", peers, "-addr", addrs[0], "-data", t.TempDir()}, bad...)
+		if err := run(context.Background(), args, lineWriter(make(chan string, 1))); err == nil {
+			t.Fatalf("%v accepted", bad)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	out := make(lineWriter, 4)
+	exited := make(chan error, 1)
+	go func() {
+		exited <- run(ctx, []string{"-id", "n1", "-peers", peers, "-addr", addrs[0], "-data", t.TempDir(), "-nosync", "-lab", "-block", "n2,n3"}, out)
+	}()
+	select {
+	case <-out:
+	case err := <-exited:
+		t.Fatal(err)
+	}
+	defer func() { cancel(); <-exited }()
+	var c struct{ Blocked []string }
+	getJSON(t, "http://"+addrs[0]+"/lab/chaos", &c)
+	if fmt.Sprint(c.Blocked) != "[n2 n3]" {
+		t.Fatalf("blocked at start: %v", c.Blocked)
+	}
+}

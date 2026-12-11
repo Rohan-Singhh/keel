@@ -3,7 +3,7 @@
 //
 //	keeld [-addr 127.0.0.1:7070] [-data data/node1] [-id n1]
 //	      [-retry-base 1s] [-retry-cap 5m] [-timer-tick 100ms] [-nosync]
-//	      [-peers n1=http://127.0.0.1:7070,n2=...,n3=...] [-lab]
+//	      [-peers n1=http://127.0.0.1:7070,n2=...,n3=...] [-lab [-block n2,n3]]
 //	      [-raft-tick 50ms] [-election-ticks 10] [-parent-pid N]
 //
 // Without -peers it is a single node (its log in <data>/wal). With -peers
@@ -27,11 +27,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/Rohan-Singhh/keel/engine/internal/api"
 	"github.com/Rohan-Singhh/keel/engine/internal/chaos"
+	"github.com/Rohan-Singhh/keel/engine/internal/procwatch"
 	"github.com/Rohan-Singhh/keel/engine/internal/queue"
 	"github.com/Rohan-Singhh/keel/engine/internal/raft"
 	"github.com/Rohan-Singhh/keel/engine/internal/store"
@@ -62,6 +64,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	noSync := fs.Bool("nosync", false, "skip disk sync: NOT durable, for tests only")
 	peers := fs.String("peers", "", "every cluster node, this one included: n1=http://host:port,n2=...; empty runs a single node")
 	lab := fs.Bool("lab", false, "serve the chaos endpoints under /lab/ (cluster only)")
+	block := fs.String("block", "", "with -lab: peers to cut off from the start, comma separated (keellab restarts a cut node this way)")
 	raftTick := fs.Duration("raft-tick", 50*time.Millisecond, "Raft clock tick")
 	electionTicks := fs.Int("election-ticks", 10, "election timeout in ticks; each timeout is drawn from [n, 2n)")
 	parentPID := fs.Int("parent-pid", 0, "exit when this process exits (0: never)")
@@ -79,6 +82,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if *lab && *peers == "" {
 		return errors.New("-lab needs -peers: the chaos switches act on cluster traffic")
+	}
+	if *block != "" && !*lab {
+		return errors.New("-block needs -lab")
 	}
 
 	// A storage error in the Raft log stops the node: it can no longer keep
@@ -106,6 +112,14 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		defer cluster.close()
+		if *block != "" {
+			for _, p := range strings.Split(*block, ",") {
+				if _, ok := others[p]; !ok {
+					return fmt.Errorf("-block: %q is not a peer of %s", p, *id)
+				}
+				cluster.Chaos.Block(p)
+			}
+		}
 		st, apiURL, isLeader = cluster.Store, selfURL, cluster.Cluster.IsLeader
 	} else {
 		var err error
@@ -162,7 +176,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	case err := <-served:
 		return err
 	case <-ctx.Done():
-	case <-waitForParent(ctx, *parentPID):
+	case <-procwatch.Done(ctx, *parentPID):
 		fmt.Fprintln(out, "keeld: parent process exited; stopping")
 	}
 	endRequests()
