@@ -28,6 +28,11 @@ type jobView struct {
 	Result      json.RawMessage `json:"result,omitempty"`
 	SubmittedAt int64           `json:"submitted_at"`
 	CompletedAt int64           `json:"completed_at,omitempty"`
+	// Set for jobs a workflow created: which workflow, which step, and
+	// whether this is the step's undo job.
+	WorkflowID   string `json:"workflow_id,omitempty"`
+	Step         *int   `json:"step,omitempty"`
+	Compensation bool   `json:"compensation,omitempty"`
 }
 
 func viewJob(j store.Job) jobView {
@@ -35,13 +40,19 @@ func viewJob(j store.Job) jobView {
 	if payload == nil {
 		payload = json.RawMessage("null")
 	}
-	return jobView{
+	v := jobView{
 		ID: j.ID, Queue: j.Queue, Payload: payload, IdempotencyKey: j.IdempotencyKey,
 		Status: string(j.Status), Attempt: j.Attempt, MaxAttempts: j.MaxAttempts, AttemptBase: j.AttemptBase,
 		AvailableAt: j.AvailableAt, LeaseUntil: j.LeaseUntil, Worker: j.Worker,
 		LastError: j.LastError, Result: j.Result,
 		SubmittedAt: j.SubmittedAt, CompletedAt: j.CompletedAt,
+		WorkflowID: j.Workflow, Compensation: j.Compensation,
 	}
+	if j.Workflow != "" {
+		step := j.Step
+		v.Step = &step
+	}
+	return v
 }
 
 // viewJobs never returns nil, so an empty list is [] in JSON, not null.
@@ -58,12 +69,16 @@ type changeView struct {
 	Index     uint64    `json:"index"` // log index
 	Type      string    `json:"type"`  // event type, e.g. job_acked
 	At        int64     `json:"at"`
-	ID        string    `json:"id"` // job id; for lease_requested, the request id
+	ID        string    `json:"id"` // job id; lease_requested: the request id; workflow_started: the workflow id
 	Queue     string    `json:"queue,omitempty"`
 	Job       *jobView  `json:"job,omitempty"`  // the job after the event
 	Jobs      []jobView `json:"jobs,omitempty"` // lease_requested: jobs handed out
 	Dead      []jobView `json:"dead,omitempty"` // lease_requested: expired on last attempt
 	Duplicate bool      `json:"duplicate,omitempty"`
+	// Workflows the event changed (without history), and jobs it created
+	// (a workflow's next step or undo job).
+	Workflows []workflowView `json:"workflows,omitempty"`
+	Created   []jobView      `json:"created,omitempty"`
 	// Error is set when Apply turned the event down (e.g. "store: lease
 	// lost"). The event is still in the log; it just changed nothing.
 	Error string `json:"error,omitempty"`
@@ -84,6 +99,12 @@ func viewChange(c store.Change) changeView {
 	}
 	if len(c.Result.Dead) > 0 {
 		v.Dead = viewJobs(c.Result.Dead)
+	}
+	for _, w := range c.Result.Workflows {
+		v.Workflows = append(v.Workflows, viewWorkflow(w, false))
+	}
+	if len(c.Result.Created) > 0 {
+		v.Created = viewJobs(c.Result.Created)
 	}
 	if c.Result.Err != nil {
 		v.Error = c.Result.Err.Error()

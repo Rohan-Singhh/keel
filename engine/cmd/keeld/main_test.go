@@ -88,3 +88,46 @@ func TestBadFlags(t *testing.T) {
 		t.Fatal("negative -retry-base accepted")
 	}
 }
+
+// A workflow asleep when the node stops wakes up after the node starts
+// again on the same data: the timer is in the log, not in a goroutine.
+func TestSleepingWorkflowFinishesAfterRestart(t *testing.T) {
+	dir := t.TempDir()
+	url, stop := startNode(t, dir)
+	res, err := http.Post(url+"/v1/workflows", "application/json", strings.NewReader(
+		`{"name":"nap","steps":[{"kind":"sleep","ms":300},{"kind":"task","name":"after","queue":"q"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var started struct{ Workflow struct{ ID string } }
+	json.NewDecoder(res.Body).Decode(&started)
+	res.Body.Close()
+	if res.StatusCode != 201 {
+		t.Fatalf("start: %d", res.StatusCode)
+	}
+	stop() // before the timer is due
+
+	url, stop = startNode(t, dir)
+	defer stop()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		res, err := http.Get(url + "/v1/workflows/" + started.Workflow.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Workflow struct {
+				CurrentStep int `json:"current_step"`
+			}
+		}
+		json.NewDecoder(res.Body).Decode(&got)
+		res.Body.Close()
+		if got.Workflow.CurrentStep == 1 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timer did not fire after restart: %+v", got)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

@@ -16,15 +16,17 @@ import (
 	"github.com/Rohan-Singhh/keel/engine/internal/queue"
 	"github.com/Rohan-Singhh/keel/engine/internal/store"
 	"github.com/Rohan-Singhh/keel/engine/internal/wal"
+	"github.com/Rohan-Singhh/keel/engine/internal/workflow"
 )
 
 // envelope holds any answer of this API: tests read the fields they need.
 type envelope struct {
-	Job       jobView   `json:"job"`
-	Jobs      []jobView `json:"jobs"`
-	Duplicate bool      `json:"duplicate"`
-	Error     string    `json:"error"`
-	Code      string    `json:"code"`
+	Job       jobView      `json:"job"`
+	Jobs      []jobView    `json:"jobs"`
+	Workflow  workflowView `json:"workflow"`
+	Duplicate bool         `json:"duplicate"`
+	Error     string       `json:"error"`
+	Code      string       `json:"code"`
 }
 
 func newTestServer(t *testing.T) *httptest.Server {
@@ -34,12 +36,14 @@ func newTestServer(t *testing.T) *httptest.Server {
 		t.Fatal(err)
 	}
 	svc := queue.New(st, queue.Options{RetryBase: 10 * time.Millisecond, RetryCap: 50 * time.Millisecond})
+	wf := workflow.New(st, workflow.Options{TickEvery: 10 * time.Millisecond})
 	ts := httptest.NewUnstartedServer(nil)
-	ts.Config.Handler = New(Config{Queue: svc, Store: st, NodeID: "n1", URL: "http://test"})
+	ts.Config.Handler = New(Config{Queue: svc, Workflow: wf, Store: st, NodeID: "n1", URL: "http://test"})
 	ts.Start()
 	t.Cleanup(func() {
 		ts.CloseClientConnections()
 		ts.Close()
+		wf.Close()
 		svc.Close()
 		st.Close()
 	})
@@ -306,12 +310,14 @@ func TestLongPollAtShutdownAnswers503(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := queue.New(st, queue.Options{})
+	wf := workflow.New(st, workflow.Options{})
 	base, shutdown := context.WithCancel(context.Background())
-	ts := httptest.NewUnstartedServer(New(Config{Queue: svc, Store: st, NodeID: "n1", URL: "http://test"}))
+	ts := httptest.NewUnstartedServer(New(Config{Queue: svc, Workflow: wf, Store: st, NodeID: "n1", URL: "http://test"}))
 	ts.Config.BaseContext = func(net.Listener) context.Context { return base }
 	ts.Start()
 	t.Cleanup(func() {
 		ts.Close()
+		wf.Close()
 		svc.Close()
 		st.Close()
 	})

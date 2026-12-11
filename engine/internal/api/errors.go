@@ -25,13 +25,15 @@ func writeError(w http.ResponseWriter, status int, code, msg string) {
 	writeJSON(w, status, errorBody{Error: msg, Code: code})
 }
 
-// fail maps an error from the queue service to an HTTP answer.
+// fail maps an error from the queue or workflow service to an HTTP answer.
 func fail(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, queue.ErrInvalid):
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "job not found")
+	case errors.Is(err, store.ErrWorkflowNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "workflow not found")
 	case errors.Is(err, store.ErrLeaseLost):
 		writeError(w, http.StatusConflict, "lease_lost",
 			"lease lost: wrong attempt, lease expired, or the job is not leased")

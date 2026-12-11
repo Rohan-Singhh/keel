@@ -21,12 +21,18 @@ func (s *server) stats(w http.ResponseWriter, r *http.Request) {
 		}
 		queues[name] = q
 	}
+	wfCounts := s.Workflow.Counts()
+	workflows := map[string]int{}
+	for _, status := range allWorkflowStatuses {
+		workflows[string(status)] = wfCounts[status]
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Queues       map[string]map[string]int `json:"queues"`
 		Dead         int                       `json:"dead"`
+		Workflows    map[string]int            `json:"workflows"`
 		AppliedIndex uint64                    `json:"applied_index"`
 		LastIndex    uint64                    `json:"last_index"`
-	}{queues, st.Dead, st.Applied, st.LastIndex})
+	}{queues, st.Dead, workflows, st.Applied, st.LastIndex})
 }
 
 type nodeView struct {

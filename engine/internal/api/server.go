@@ -6,14 +6,16 @@ import (
 
 	"github.com/Rohan-Singhh/keel/engine/internal/queue"
 	"github.com/Rohan-Singhh/keel/engine/internal/store"
+	"github.com/Rohan-Singhh/keel/engine/internal/workflow"
 )
 
 // Config is what the API needs from the rest of the node.
 type Config struct {
-	Queue  *queue.Service
-	Store  *store.Store // for the event stream and log indexes
-	NodeID string       // shown in /v1/cluster
-	URL    string       // this node's address as clients should use it
+	Queue    *queue.Service
+	Workflow *workflow.Service
+	Store    *store.Store // for the event stream and log indexes
+	NodeID   string       // shown in /v1/cluster
+	URL      string       // this node's address as clients should use it
 	// PingEvery is how often an idle event stream gets a comment line, so
 	// proxies and clients can tell a quiet stream from a dead one. Default
 	// 15 s.
@@ -22,8 +24,13 @@ type Config struct {
 
 type server struct{ Config }
 
-// New returns the HTTP handler for one node.
+// New returns the HTTP handler for one node. Queue, Workflow and Store are
+// all required; a missing one is a wiring bug, reported here rather than as
+// a nil pointer on the first request that needs it.
 func New(cfg Config) http.Handler {
+	if cfg.Queue == nil || cfg.Workflow == nil || cfg.Store == nil {
+		panic("api.New: Config needs Queue, Workflow and Store")
+	}
 	if cfg.PingEvery <= 0 {
 		cfg.PingEvery = 15 * time.Second
 	}
@@ -38,6 +45,8 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("POST /v1/jobs/{id}/requeue", s.requeue)
 	mux.HandleFunc("POST /v1/queues/{queue}/lease", s.lease)
 	mux.HandleFunc("GET /v1/queues/{queue}/dead", s.dead)
+	mux.HandleFunc("POST /v1/workflows", s.startWorkflow)
+	mux.HandleFunc("GET /v1/workflows/{id}", s.getWorkflow)
 	mux.HandleFunc("GET /v1/stats", s.stats)
 	mux.HandleFunc("GET /v1/cluster", s.cluster)
 	mux.HandleFunc("GET /v1/events", s.events)

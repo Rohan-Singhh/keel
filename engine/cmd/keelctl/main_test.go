@@ -11,6 +11,7 @@ import (
 	"github.com/Rohan-Singhh/keel/engine/internal/queue"
 	"github.com/Rohan-Singhh/keel/engine/internal/store"
 	"github.com/Rohan-Singhh/keel/engine/internal/wal"
+	"github.com/Rohan-Singhh/keel/engine/internal/workflow"
 )
 
 // testNode serves the real API from a temp store.
@@ -21,8 +22,9 @@ func testNode(t *testing.T) string {
 		t.Fatal(err)
 	}
 	svc := queue.New(st, queue.Options{})
-	ts := httptest.NewServer(api.New(api.Config{Queue: svc, Store: st, NodeID: "n1"}))
-	t.Cleanup(func() { ts.Close(); svc.Close(); st.Close() })
+	wf := workflow.New(st, workflow.Options{})
+	ts := httptest.NewServer(api.New(api.Config{Queue: svc, Workflow: wf, Store: st, NodeID: "n1"}))
+	t.Cleanup(func() { ts.Close(); wf.Close(); svc.Close(); st.Close() })
 	return ts.URL
 }
 
