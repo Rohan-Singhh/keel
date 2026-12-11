@@ -38,7 +38,7 @@ func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		fail(w, err)
+		s.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, jobsAnswer{viewJobs(jobs)})
@@ -49,7 +49,7 @@ func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 func (s *server) dead(w http.ResponseWriter, r *http.Request) {
 	jobs, err := s.Queue.Dead(r.PathValue("queue"))
 	if err != nil {
-		fail(w, err)
+		s.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, jobsAnswer{viewJobs(jobs)})

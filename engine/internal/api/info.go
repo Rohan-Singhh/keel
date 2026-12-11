@@ -35,27 +35,49 @@ func (s *server) stats(w http.ResponseWriter, r *http.Request) {
 	}{queues, st.Dead, workflows, st.Applied, st.LastIndex})
 }
 
+// nodeView is one node in GET /v1/cluster. Same fields on a single node and
+// on a cluster, so clients have one shape.
 type nodeView struct {
 	ID           string `json:"id"`
 	URL          string `json:"url"`
-	Role         string `json:"role"`
+	Role         string `json:"role"` // leader, follower, candidate, unreachable
 	Term         uint64 `json:"term"`
+	Leader       string `json:"leader,omitempty"`
 	LastIndex    uint64 `json:"last_index"`
+	CommitIndex  uint64 `json:"commit_index"`
 	AppliedIndex uint64 `json:"applied_index"`
+	Serving      bool   `json:"serving"`
+	Reachable    bool   `json:"reachable"`
 }
 
-// cluster: GET /v1/cluster. Until stage 5 there is one node, and it is
-// always the leader of term 0. The shape is the one the three-node cluster
-// will fill in, so clients do not change later.
+type clusterView struct {
+	Mode   string     `json:"mode"` // single or raft
+	Self   string     `json:"self"`
+	Leader string     `json:"leader"` // "" while no leader is known
+	Term   uint64     `json:"term"`
+	Nodes  []nodeView `json:"nodes"`
+}
+
+// cluster: GET /v1/cluster. This node's view: on a cluster, peers that do
+// not answer /raft/status in time show as unreachable, so a cut-off node
+// sees nobody. On a single node it is the leader of term 0.
 func (s *server) cluster(w http.ResponseWriter, r *http.Request) {
-	self := nodeView{
-		ID: s.NodeID, URL: s.URL, Role: "leader", Term: 0,
-		LastIndex: s.Store.LastIndex(), AppliedIndex: s.Store.Applied(),
+	if s.Cluster == nil {
+		applied := s.Store.Applied()
+		self := nodeView{
+			ID: s.NodeID, URL: s.URL, Role: "leader", Term: 0, Leader: s.NodeID,
+			LastIndex: s.Store.LastIndex(), CommitIndex: applied, AppliedIndex: applied, Serving: true, Reachable: true,
+		}
+		writeJSON(w, http.StatusOK, clusterView{"single", s.NodeID, s.NodeID, 0, []nodeView{self}})
+		return
 	}
-	writeJSON(w, http.StatusOK, struct {
-		Mode   string     `json:"mode"`
-		Leader string     `json:"leader"`
-		Term   uint64     `json:"term"`
-		Nodes  []nodeView `json:"nodes"`
-	}{"single", s.NodeID, 0, []nodeView{self}})
+	self := s.Cluster.Self()
+	view := clusterView{Mode: "raft", Self: self.ID, Leader: self.Leader, Term: self.Term, Nodes: []nodeView{}}
+	for _, n := range s.Cluster.Nodes(r.Context()) {
+		view.Nodes = append(view.Nodes, nodeView{
+			ID: n.ID, URL: n.URL, Role: n.Role, Term: n.Term, Leader: n.Leader, LastIndex: n.LastIndex,
+			CommitIndex: n.CommitIndex, AppliedIndex: n.AppliedIndex, Serving: n.Serving, Reachable: n.Reachable,
+		})
+	}
+	writeJSON(w, http.StatusOK, view)
 }

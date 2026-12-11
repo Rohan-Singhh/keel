@@ -41,14 +41,6 @@ func (c *Cluster) Route() (serve bool, leaderID, leaderURL string) {
 // IsLeader is Route's serve.
 func (c *Cluster) IsLeader() bool { return c.Host.Status().Serving }
 
-// LeaderURL is the URL of the leader this node believes in ("" if none).
-func (c *Cluster) LeaderURL(id string) string {
-	if id == c.Host.cfg.ID {
-		return c.SelfURL
-	}
-	return c.Transport.PeerURL(id)
-}
-
 // peerStatusTimeout bounds each peer query for Nodes.
 const peerStatusTimeout = 300 * time.Millisecond
 
@@ -79,3 +71,6 @@ func (c *Cluster) Nodes(ctx context.Context) []NodeView {
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
+
+// Self is this node's status.
+func (c *Cluster) Self() StatusView { return c.Host.View() }

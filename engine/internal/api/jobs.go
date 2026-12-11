@@ -32,7 +32,7 @@ func (s *server) submit(w http.ResponseWriter, r *http.Request) {
 		MaxAttempts: b.MaxAttempts, DelayMs: b.DelayMs,
 	})
 	if err != nil {
-		fail(w, err)
+		s.fail(w, err)
 		return
 	}
 	status := http.StatusCreated
@@ -49,7 +49,7 @@ func (s *server) submit(w http.ResponseWriter, r *http.Request) {
 func (s *server) getJob(w http.ResponseWriter, r *http.Request) {
 	j, err := s.Queue.Get(r.PathValue("id"))
 	if err != nil {
-		fail(w, err)
+		s.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, jobAnswer{viewJob(j)})
@@ -67,7 +67,7 @@ func (s *server) ack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	j, err := s.Queue.Ack(r.PathValue("id"), b.Attempt, b.Result)
-	answerJob(w, j, err)
+	s.answerJob(w, j, err)
 }
 
 type nackBody struct {
@@ -82,7 +82,7 @@ func (s *server) nack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	j, err := s.Queue.Nack(r.PathValue("id"), b.Attempt, b.Error)
-	answerJob(w, j, err)
+	s.answerJob(w, j, err)
 }
 
 type heartbeatBody struct {
@@ -97,19 +97,19 @@ func (s *server) heartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	j, err := s.Queue.Heartbeat(r.PathValue("id"), b.Attempt, b.LeaseMs)
-	answerJob(w, j, err)
+	s.answerJob(w, j, err)
 }
 
 // requeue: POST /v1/jobs/{id}/requeue. No body.
 func (s *server) requeue(w http.ResponseWriter, r *http.Request) {
 	j, err := s.Queue.Requeue(r.PathValue("id"))
-	answerJob(w, j, err)
+	s.answerJob(w, j, err)
 }
 
 // answerJob sends {"job": ...} or the error.
-func answerJob(w http.ResponseWriter, j store.Job, err error) {
+func (s *server) answerJob(w http.ResponseWriter, j store.Job, err error) {
 	if err != nil {
-		fail(w, err)
+		s.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, jobAnswer{viewJob(j)})

@@ -43,7 +43,7 @@ func (s *server) startWorkflow(w http.ResponseWriter, r *http.Request) {
 		Name: b.Name, Steps: steps, Input: b.Input, IdempotencyKey: b.IdempotencyKey,
 	})
 	if err != nil {
-		fail(w, err)
+		s.fail(w, err)
 		return
 	}
 	status := http.StatusCreated
@@ -60,7 +60,7 @@ func (s *server) startWorkflow(w http.ResponseWriter, r *http.Request) {
 func (s *server) getWorkflow(w http.ResponseWriter, r *http.Request) {
 	wf, err := s.Workflow.Get(r.PathValue("id"))
 	if err != nil {
-		fail(w, err)
+		s.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {

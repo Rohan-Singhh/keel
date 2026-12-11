@@ -16,13 +16,19 @@ type Config struct {
 	Store    *store.Store // for the event stream and log indexes
 	NodeID   string       // shown in /v1/cluster
 	URL      string       // this node's address as clients should use it
+	// Cluster is nil on a single node. On a cluster, only the serving
+	// leader answers writes and the reads a client acts on (route.go).
+	Cluster Cluster
 	// PingEvery is how often an idle event stream gets a comment line, so
 	// proxies and clients can tell a quiet stream from a dead one. Default
 	// 15 s.
 	PingEvery time.Duration
 }
 
-type server struct{ Config }
+type server struct {
+	Config
+	fail func(http.ResponseWriter, error) // error to HTTP answer (errors.go)
+}
 
 // New returns the HTTP handler for one node. Queue, Workflow and Store are
 // all required; a missing one is a wiring bug, reported here rather than as
@@ -34,19 +40,25 @@ func New(cfg Config) http.Handler {
 	if cfg.PingEvery <= 0 {
 		cfg.PingEvery = 15 * time.Second
 	}
-	s := &server{cfg}
+	s := &server{Config: cfg}
+	if s.Cluster != nil {
+		s.fail = s.failOnCluster
+	} else {
+		s.fail = fail
+	}
 	mux := http.NewServeMux()
 	// Go 1.22 patterns: method, path, and {wildcards} read with PathValue.
-	mux.HandleFunc("POST /v1/jobs", s.submit)
-	mux.HandleFunc("GET /v1/jobs/{id}", s.getJob)
-	mux.HandleFunc("POST /v1/jobs/{id}/ack", s.ack)
-	mux.HandleFunc("POST /v1/jobs/{id}/nack", s.nack)
-	mux.HandleFunc("POST /v1/jobs/{id}/heartbeat", s.heartbeat)
-	mux.HandleFunc("POST /v1/jobs/{id}/requeue", s.requeue)
-	mux.HandleFunc("POST /v1/queues/{queue}/lease", s.lease)
-	mux.HandleFunc("GET /v1/queues/{queue}/dead", s.dead)
-	mux.HandleFunc("POST /v1/workflows", s.startWorkflow)
-	mux.HandleFunc("GET /v1/workflows/{id}", s.getWorkflow)
+	mux.HandleFunc("POST /v1/jobs", s.leaderOnly(s.submit))
+	mux.HandleFunc("GET /v1/jobs/{id}", s.leaderOnly(s.getJob))
+	mux.HandleFunc("POST /v1/jobs/{id}/ack", s.leaderOnly(s.ack))
+	mux.HandleFunc("POST /v1/jobs/{id}/nack", s.leaderOnly(s.nack))
+	mux.HandleFunc("POST /v1/jobs/{id}/heartbeat", s.leaderOnly(s.heartbeat))
+	mux.HandleFunc("POST /v1/jobs/{id}/requeue", s.leaderOnly(s.requeue))
+	mux.HandleFunc("POST /v1/queues/{queue}/lease", s.leaderOnly(s.lease))
+	mux.HandleFunc("GET /v1/queues/{queue}/dead", s.leaderOnly(s.dead))
+	mux.HandleFunc("POST /v1/workflows", s.leaderOnly(s.startWorkflow))
+	mux.HandleFunc("GET /v1/workflows/{id}", s.leaderOnly(s.getWorkflow))
+	// Node-local views: every node answers with what it sees.
 	mux.HandleFunc("GET /v1/stats", s.stats)
 	mux.HandleFunc("GET /v1/cluster", s.cluster)
 	mux.HandleFunc("GET /v1/events", s.events)
