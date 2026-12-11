@@ -10,6 +10,23 @@ Keel is a learning project. These limits are known and deliberate. Each says wha
 - **New segment files are not made durable in their directory on Windows.** On Linux and macOS the directory is synced after a segment is created; Windows offers no way to do this.
 - **One process per data directory, not enforced.** Two processes opening the same directory will corrupt it. *Fix:* a lock file.
 - **A failed sync stops the log for good.** By design (see `internal/wal/doc.go`): the process must restart and recover.
-- **An append that returns an error may still be in the log.** A caller that got an error must treat the job as "unknown", never as "absent". Stage 2's idempotency keys make retrying safe.
+- **An append that returns an error may still be in the log.** A caller that got an error must treat the job as "unknown", never as "absent". The API says so (`commit_failed`), and resubmitting with the same idempotency key is safe.
 - **Benchmarks are from one laptop.** Numbers in the README are from one machine with an NVMe SSD; a slower disk changes them a lot.
 - **No race detector run yet.** `go test -race` needs a C compiler on Windows, which the dev machine lacks.
+
+## Stage 2: queue, API, SDK
+
+- **At-least-once, not exactly-once.** A worker can finish the work and die, or lose its lease, before its ack lands; the job then runs again. The handler must use the idempotency key to make the effect happen once. Keel cannot do that part.
+- **A hung handler keeps its job forever.** The SDK worker heartbeats while the handler runs, so a handler that never returns holds the lease for as long as its process lives. *Fix:* a per-job deadline after which heartbeats are refused.
+- **Expired jobs on their last attempt go dead lazily**, at the next lease request on their queue. Until then they show as `leased` with a `lease_until` in the past, and stats count them as leased.
+- **Lease requests scan the queue.** Picking jobs and `NextReady` look at every open job in the queue: O(open jobs) per lease. *Fix:* a heap keyed by ready time (tour 2, exercise 2).
+- **Stats and the dead-letter list scan every job.** Fine for thousands, slow for millions.
+- **Nothing is ever forgotten.** Finished jobs and idempotency keys stay in memory and in the log forever; memory grows with every job submitted. *Fix:* snapshots plus a retention rule.
+- **No attempt history.** A job keeps its current attempt and last error only. Earlier attempts are in the log (`keelctl log dump`), not in the API.
+- **`at` is not monotonic across the log.** Each commit reads the clock before racing to the log. Safe, because Apply compares times only within one event, but log order is not time order.
+- **A lease request cut off mid-flight can lease jobs nobody sees.** If the client disconnects (or `worker.stop()` aborts the long poll) after the node committed the lease, those jobs wait for their lease to expire.
+- **The SDK does not retry.** A network error or `commit_failed` is thrown to the caller. A lost ack reply can be retried by hand (acking a done job with the same attempt succeeds), but the SDK does not do it. *Fix:* stage 5's retry and leader following.
+- **The SDK uses only the first URL** in `urls`. Leader following is stage 5.
+- **Nack messages are cut to 4 KiB.**
+- **No authentication or TLS.** Anyone who can reach the port can submit, ack or requeue. `keeld` listens on `127.0.0.1` by default for that reason.
+- **No HTTP throughput numbers yet.** Stage 6 measures them.

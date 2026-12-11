@@ -103,7 +103,7 @@ Stored as JSON so the log can be read by a human with `keelctl log dump`.
 | `job_submitted` | id, queue, payload, at | Adds a job in state `pending` |
 | `job_completed` | id, at | Marks the job `done`; `not found` result if the id is unknown |
 
-Stage 2 adds leases, failures, retries and idempotency keys as new event types; nothing in stage 1 changes shape.
+Stage 2 adds leases, failures, retries and idempotency keys as new event types. (Stage 2 also removed `job_completed`: `job_acked` replaced it, because a completion without a lease check defeats leases. See [02-queue.md](02-queue.md).)
 
 ### Two rules that make replay correct
 
