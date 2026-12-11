@@ -1,9 +1,13 @@
-// Command keelctl inspects and measures a Keel data directory.
+// Command keelctl inspects and measures a Keel data directory, and talks to
+// a running node.
 //
 //	keelctl log dump <dir>
 //	keelctl bench <dir> [-n 20000] [-writers 64] [-nosync]
+//	keelctl submit [-addr URL] [-key K] [-max-attempts N] [-delay D] <queue> <payload-json>
+//	keelctl status [-addr URL] [<job-id>]
 //
-// <dir> is a store directory; its log lives in <dir>/wal.
+// <dir> is a store directory; its log lives in <dir>/wal. URL defaults to
+// http://127.0.0.1:7070. The node commands are in node.go.
 package main
 
 import (
@@ -11,6 +15,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -22,28 +27,34 @@ import (
 
 const usage = `usage:
   keelctl log dump <dir>
-  keelctl bench <dir> [-n 20000] [-writers 64] [-nosync]`
+  keelctl bench <dir> [-n 20000] [-writers 64] [-nosync]
+  keelctl submit [-addr URL] [-key K] [-max-attempts N] [-delay D] <queue> <payload-json>
+  keelctl status [-addr URL] [<job-id>]`
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	if err := run(os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "keelctl:", err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string) error {
+func run(args []string, out io.Writer) error {
 	switch {
 	case len(args) == 3 && args[0] == "log" && args[1] == "dump":
-		return dump(args[2])
+		return dump(args[2], out)
 	case len(args) >= 2 && args[0] == "bench":
-		return bench(args[1], args[2:])
+		return bench(args[1], args[2:], out)
+	case len(args) >= 1 && args[0] == "submit":
+		return submit(args[1:], out)
+	case len(args) >= 1 && args[0] == "status":
+		return status(args[1:], out)
 	default:
 		return errors.New(usage)
 	}
 }
 
 // dump prints every record of the log: index, a tab, the record as stored.
-func dump(dir string) error {
+func dump(dir string, out io.Writer) error {
 	walDir := filepath.Join(dir, "wal")
 	if _, err := os.Stat(walDir); err != nil {
 		return fmt.Errorf("no log at %s: %w", walDir, err)
@@ -54,14 +65,14 @@ func dump(dir string) error {
 	}
 	defer l.Close()
 	return l.Replay(func(index uint64, payload []byte) error {
-		_, err := fmt.Printf("%d\t%s\n", index, payload)
+		_, err := fmt.Fprintf(out, "%d\t%s\n", index, payload)
 		return err
 	})
 }
 
 // bench commits n job_submitted events from many goroutines and prints
 // throughput.
-func bench(dir string, args []string) error {
+func bench(dir string, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
 	n := fs.Int("n", 20000, "jobs to commit")
 	writers := fs.Int("writers", 64, "concurrent committers")
@@ -107,7 +118,7 @@ func bench(dir string, args []string) error {
 		return err
 	}
 
-	fmt.Printf("jobs     %d\nwriters  %d\nsync     %v\nseconds  %.3f\njobs/s   %.0f\n",
+	fmt.Fprintf(out, "jobs     %d\nwriters  %d\nsync     %v\nseconds  %.3f\njobs/s   %.0f\n",
 		*n, *writers, !*noSync, elapsed.Seconds(), float64(*n)/elapsed.Seconds())
 	return nil
 }
