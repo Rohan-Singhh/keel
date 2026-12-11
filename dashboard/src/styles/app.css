@@ -581,6 +581,10 @@ button.fault:disabled { border-style: dashed; border-color: var(--line-strong); 
 /* Event feed ------------------------------------------------------------- */
 
 .feed-list {
+  /* The containing block for the rows' visually-hidden labels (position:
+     absolute): without it they escape the scroll box and stretch the page
+     by every row scrolled out of view. */
+  position: relative;
   max-height: 30rem;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -617,6 +621,101 @@ button.fault:disabled { border-style: dashed; border-color: var(--line-strong); 
 .feed-item[data-tone="good"] .feed-dot { background: var(--done); }
 .feed-item[data-tone="warn"] .feed-dot { background: var(--accent); }
 .feed-item[data-tone="warn"] .feed-text { color: var(--warn); }
+/* Lab node cards (stage 5) ------------------------------------------------
+   One card per node; the state is in data-kind. Colour keeps its meaning:
+   amber is the leader (and a candidate asking to become one), red is a
+   stopped process, brown is a cut network, grey is "no word from it". */
+
+.node-list.lab { position: relative; }
+.lab-node { gap: var(--s3); }
+.node-note {
+  min-height: 2.6em; /* two lines: the cards do not jump as notes change */
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  line-height: 1.3;
+}
+
+/* The leader rail: one amber bar on the leader card's left edge. It moves
+   between cards on a failover. */
+.leader-rail {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent);
+  pointer-events: none;
+  opacity: 0.25;
+  transition:
+    transform 700ms var(--ease-out),
+    height 700ms var(--ease-out),
+    opacity var(--medium) ease;
+}
+.leader-rail[data-on] { opacity: 1; }
+.node-list.lab > li.leader-rail + li { border-top: 0; }
+
+.role[data-kind="leader"] { background: var(--accent); color: var(--ink); box-shadow: inset 0 0 0 1px var(--accent-edge); }
+.role[data-kind="candidate"] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-edge);
+}
+/* A candidate's dot pulses while it asks for votes. */
+.role[data-kind="candidate"]::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--accent-edge);
+  animation: ask 900ms ease-in-out infinite alternate;
+}
+.role[data-kind="down"] { background: var(--fail); color: var(--surface); box-shadow: none; }
+.role[data-kind="cut"] { color: var(--warn); background: var(--surface); box-shadow: inset 0 0 0 1px var(--warn); }
+.role[data-kind="unreachable"],
+.role[data-kind="starting"] { color: var(--muted); box-shadow: inset 0 0 0 1px var(--line-strong); }
+
+.lab-node[data-kind="down"] .node-note { color: var(--fail); }
+.lab-node[data-kind="cut"] .node-note { color: var(--warn); }
+/* A cut card is drawn with a broken edge: the network to it is cut. */
+.lab-node[data-kind="cut"] {
+  outline: 1px dashed var(--warn);
+  outline-offset: -5px;
+  border-radius: var(--radius);
+}
+.facts[data-stale] dd { color: var(--muted); }
+
+/* How far this node's log has come, against the furthest log. */
+.logbar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.logbar > span {
+  display: block;
+  height: 100%;
+  background: var(--done);
+  transform-origin: left;
+  transition: transform var(--medium) var(--ease-out);
+}
+.lab-node[data-kind="leader"] .logbar > span { background: var(--accent-edge); }
+.lab-node[data-kind="down"] .logbar > span,
+.lab-node[data-kind="unreachable"] .logbar > span { background: var(--line-strong); }
+
+.hint.error { color: var(--fail); }
+
+/* The leader story under the status. */
+.story {
+  min-height: 1.4em;
+  margin-top: var(--s2);
+  color: var(--ink-2);
+  font-size: var(--text-md);
+}
+.story-text { display: inline-block; animation: tell var(--medium) var(--ease-out); }
+
 .feed-item[data-tone="bad"] .feed-dot { background: var(--fail); }
 .feed-item[data-tone="bad"] .feed-text { color: var(--fail); font-weight: 600; }
 
@@ -629,6 +728,14 @@ button.fault:disabled { border-style: dashed; border-color: var(--line-strong); 
 @keyframes tick {
   from { transform: translateY(2px); opacity: 0.7; }
   to { transform: none; opacity: 1; }
+}
+@keyframes ask {
+  from { opacity: 0.35; transform: scale(0.8); }
+  to { opacity: 1; transform: scale(1.15); }
+}
+@keyframes tell {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
 }
 @keyframes role-in {
   from { transform: scale(0.8); opacity: 0; }

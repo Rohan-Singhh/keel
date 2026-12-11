@@ -15,7 +15,7 @@ export class HttpError extends Error {
   }
 }
 
-async function call<T>(method: "GET" | "POST", url: string, body?: object, signal?: AbortSignal): Promise<T> {
+export async function call<T>(method: "GET" | "POST", url: string, body?: object, signal?: AbortSignal): Promise<T> {
   const init: RequestInit = { method };
   if (body !== undefined) {
     init.headers = { "content-type": "application/json" };

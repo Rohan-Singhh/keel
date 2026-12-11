@@ -1,9 +1,9 @@
-// One card per node: role, term, log indexes, and the fault buttons. Stage
-// 4 has one node and no lab, so the buttons are drawn disabled with the
-// reason; stage 5 fills in src/api/lab.ts and they work.
+// The node card without the lab: one keeld (plain Vite, npm run dev). The
+// fault buttons are drawn disabled with how to get them; with keellab
+// running the page shows LabNodeCards instead.
 
 import type { ClusterView, NodeView } from "../api/types.ts";
-import { lab } from "../api/lab.ts";
+import { LAB_MISSING } from "../api/lab.ts";
 import { formatNumber } from "../format.ts";
 import { Panel } from "./Panel.tsx";
 
@@ -27,7 +27,7 @@ export function NodeCards({ cluster }: { cluster: ClusterView | undefined }) {
   );
 }
 
-const roleWords: Record<string, string> = { leader: "Leader", follower: "Follower", candidate: "Candidate", down: "Down" };
+const roleWords: Record<string, string> = { leader: "Leader", follower: "Follower", candidate: "Candidate", unreachable: "Not answering" };
 
 function NodeCard({ node }: { node: NodeView }) {
   const hint = `lab-hint-${node.id}`;
@@ -47,35 +47,33 @@ function NodeCard({ node }: { node: NodeView }) {
           <dd>{formatNumber(node.term)}</dd>
         </div>
         <div>
-          <dt>Commit index</dt>
-          <dd>{formatNumber(node.last_index)}</dd>
+          <dt>Committed</dt>
+          <dd>{formatNumber(node.commit_index ?? node.last_index)}</dd>
         </div>
         <div>
-          <dt>Applied index</dt>
+          <dt>Applied</dt>
           <dd>{formatNumber(node.applied_index)}</dd>
         </div>
       </dl>
       <div className="faults">
         <div className="fault-buttons">
-          <button type="button" className="fault" disabled={!lab.available} aria-describedby={hint} onClick={() => void lab.kill(node.id)}>
+          <button type="button" className="fault" disabled aria-describedby={hint}>
             Kill
           </button>
-          <button type="button" className="fault" disabled={!lab.available} aria-describedby={hint} onClick={() => void lab.restart(node.id)}>
+          <button type="button" className="fault" disabled aria-describedby={hint}>
             Restart
           </button>
-          <button type="button" className="fault" disabled={!lab.available} aria-describedby={hint} onClick={() => void lab.cut(node.id)}>
+          <button type="button" className="fault" disabled aria-describedby={hint}>
             Cut network
           </button>
         </div>
-        {lab.available ? null : (
-          <p id={hint} className="hint">
+        <p id={hint} className="hint">
             <svg viewBox="0 0 16 16" aria-hidden="true">
               <rect x="3" y="7" width="10" height="7" rx="1.5" />
               <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
             </svg>
-            {lab.reason}
-          </p>
-        )}
+            {LAB_MISSING}
+        </p>
       </div>
     </li>
   );

@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpError, keelApi, shopApi } from "../src/api/http.ts";
-import { lab } from "../src/api/lab.ts";
 
 function fakeFetch(status: number, body: string) {
   const calls: { url: string; init: RequestInit | undefined }[] = [];
@@ -34,13 +33,5 @@ describe("http clients", () => {
   it("say what came back when the answer is not JSON (a proxy error page)", async () => {
     fakeFetch(502, "Bad Gateway");
     await expect(shopApi("/shop").load()).rejects.toMatchObject({ status: 502, message: "HTTP 502: Bad Gateway" });
-  });
-});
-
-describe("lab client (stage 4)", () => {
-  it("is not available and says why", async () => {
-    expect(lab.available).toBe(false);
-    expect(lab.reason).toMatch(/3-node lab \(stage 5\)/);
-    await expect(lab.kill("n1")).rejects.toThrow(lab.reason);
   });
 });

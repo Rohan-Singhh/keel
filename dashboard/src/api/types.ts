@@ -78,15 +78,17 @@ export interface ChangeFrame {
 export interface NodeView {
   id: string;
   url: string;
-  role: string; // "leader" | "follower" | "candidate" | "down" (stage 5)
+  role: string; // "leader" | "follower" | "candidate" | "unreachable"
   term: number;
   last_index: number;
+  commit_index?: number;
   applied_index: number;
+  reachable?: boolean;
 }
 
 /** GET /v1/cluster. */
 export interface ClusterView {
-  mode: string; // "single" until stage 5
+  mode: string; // "single" or "raft"
   leader: string;
   term: number;
   nodes: NodeView[];
@@ -132,4 +134,48 @@ export interface OrderSummary {
   orderId: string;
   workflowId: string;
   at: number;
+}
+
+/** A node's Raft status (GET /raft/status, inside GET /lab/cluster). */
+export interface RaftStatus {
+  id: string;
+  role: string; // "leader" | "follower" | "candidate"
+  term: number;
+  leader?: string;
+  last_index: number;
+  commit_index: number;
+  applied_index: number;
+  /** Leader and ready: it has applied an entry of its own term. */
+  serving: boolean;
+}
+
+/** One node as keellab sees it. */
+export interface LabNode {
+  id: string;
+  url: string;
+  process: "running" | "starting" | "stopped";
+  cut: boolean;
+  reachable: boolean;
+  status?: RaftStatus | undefined;
+}
+
+/** The last change of leader, measured by keellab (times are unix ms on keellab's clock). */
+export interface LeaderChange {
+  from: string; // "" for the first election
+  to: string; // "" while electing
+  term: number;
+  reason: string; // "killed" | "cut" | "lost"
+  lost_at: number;
+  elected_at: number;
+  election_ms: number;
+}
+
+/** GET /lab/cluster (keellab). */
+export interface LabCluster {
+  nodes: LabNode[];
+  leader: string;
+  term: number;
+  health: "healthy" | "electing" | "no_majority";
+  last_change?: LeaderChange;
+  now: number;
 }

@@ -1,32 +1,26 @@
 // The lab client: everything the page can do TO the cluster (kill a node,
-// restart it, cut its network, heal it). Those need keellab, the three-node
-// supervisor of stage 5: a node cannot restart itself.
+// restart it, cut its network, heal it), through keellab's lab API. A node
+// cannot restart itself, so these need keellab (npm run demo).
 //
-// Stage 4 ships this stub so the buttons and their wiring exist now. Stage 5
-// replaces the `lab` object with one that calls keellab's lab API; no
-// component changes.
+// Whether the lab is there is decided at run time: if GET /lab/cluster
+// answers, it is (useLab). Under plain Vite against one keeld it does not,
+// and the buttons say how to get it.
 
-export interface LabClient {
-  /** Whether the actions below can work right now. */
-  readonly available: boolean;
-  /** Why not, in words the page shows next to the buttons. */
-  readonly reason: string;
-  kill(nodeId: string): Promise<void>;
-  restart(nodeId: string): Promise<void>;
-  cut(nodeId: string): Promise<void>;
-  heal(nodeId: string): Promise<void>;
+import type { LabCluster } from "./types.ts";
+import { call } from "./http.ts";
+
+export function labApi(base = "") {
+  const press = (id: string, action: string) => call<LabCluster>("POST", `${base}/lab/nodes/${encodeURIComponent(id)}/${action}`).then(() => undefined);
+  return {
+    cluster: (signal?: AbortSignal) => call<LabCluster>("GET", `${base}/lab/cluster`, undefined, signal),
+    kill: (id: string) => press(id, "kill"),
+    restart: (id: string) => press(id, "restart"),
+    cut: (id: string) => press(id, "cut"),
+    heal: (id: string) => press(id, "heal"),
+  };
 }
 
-const reason = "Needs the 3-node lab (stage 5).";
-const unavailable = async (): Promise<void> => {
-  throw new Error(reason);
-};
+export type LabApi = ReturnType<typeof labApi>;
 
-export const lab: LabClient = {
-  available: false,
-  reason,
-  kill: unavailable,
-  restart: unavailable,
-  cut: unavailable,
-  heal: unavailable,
-};
+/** Shown next to the disabled buttons when keellab is not running. */
+export const LAB_MISSING = "Start the 3-node lab to use these: npm run demo.";
