@@ -36,7 +36,7 @@ Each `_test.go` file sits beside the file it tests.
 
 ## Reading order
 
-1. **`wal/record.go`** — notice `appendRecord` and `readRecord`. The checksum is CRC-32C over the payload. Notice `readRecord` checks the length is sane *before* allocating memory, so a garbage length cannot make us allocate 4 GB. Notice the three outcomes: a good record, `io.EOF` (clean end), `errTorn` (bytes stop mid-record), `errCorrupt` (complete but wrong).
+1. **`wal/record.go`** — notice `appendRecord` and `readRecord`. The checksum is CRC-32C over the payload. Notice `readRecord` checks the length is sane *before* allocating memory, so a garbage length cannot make us allocate 4 GB. Notice the four outcomes: a good record, `io.EOF` (clean end), `errTorn` (bytes stop mid-record), `errCorrupt` (complete but wrong). Notice `shortRead`: running out of bytes means torn, but a disk read error is passed up unchanged, because a failed read says nothing about the data and must never make recovery cut the log.
 2. **`wal/segment.go`** — notice a record's index is never stored: it is the segment's first index (in the file name and header) plus the record's position. Notice `scanSegment` reports a bad record in `scanResult.err` and keeps `validSize`, the byte offset where good data ends. Recovery needs that number.
 3. **`wal/log.go` → `Open`** — the recovery rules, in order. The key decision: a bad record in the *last* segment is a crash mid-write, so cut it off (`truncateFile`). A bad record in an *earlier* segment cannot be explained by a crash, so refuse to start (`ErrCorrupt`).
 4. **`wal/writer.go`** — the heart of the stage. `Append` puts a request on a channel and waits. `run` is the only goroutine that touches the file: it takes one request, then grabs every other waiting request, and `commit`s them as one batch with one `sync`. Notice `l.last.Store(...)` happens *before* callers are answered.
@@ -52,9 +52,9 @@ A caller runs `store.Commit(Event{Type: "job_submitted", ID: "j1", ...})`:
 2. `Commit` calls `log.Append(payload)` (writer.go). `Append` checks the size, then sends a `request` on `l.requests` and blocks on its own `done` channel.
 3. The writer goroutine (`run`) receives it. It also drains any other waiting requests into the same `batch`.
 4. `commit` → `writeBatch` encodes every record with `appendRecord` into one buffer. If the segment is full, `flush` + `roll` starts a new file first.
-5. `flush` writes the buffer with one `f.Write`. `sync` calls `f.Sync()` once: the operating system must put the bytes on the physical disk before this returns.
+5. `flush` writes the buffer with one `f.Write` (two if the batch crossed into a new segment). `sync` calls `f.Sync()` once: the operating system must put the bytes on the physical disk before this returns.
 6. `commit` sets `l.last` to the batch's last index, then sends each caller its index on its `done` channel.
-7. Back in `Commit`: take `s.mu`, wait until every earlier index has been applied, call `s.state.Apply(e)`, set `s.applied`, `Broadcast` to wake waiters.
+7. Back in `Commit`: take `s.mu`, wait until every earlier index has been applied, call `s.state.Apply(logged)`, set `s.applied`, `Broadcast` to wake waiters. `logged` is the event decoded back from the exact bytes written to the log (step 1), not the caller's original: JSON encoding can change payload bytes, and replay will see the log's bytes, so live state must too.
 8. Return the `Result`. Only now may anyone be told "ok".
 
 On restart, `store.Open` → `wal.Open` (recovery) → `log.Replay` → `DecodeEvent` + `state.Apply` for every record, in index order. Same events, same order, same state.
@@ -65,13 +65,15 @@ From the README, on this laptop:
 
 - **1 writer: 3,750 jobs/s.** Each job waits for its own disk sync, about 0.27 ms.
 - **64 writers: ~95,000 jobs/s, still synced.** While one batch is syncing, the next 60-odd requests pile up and share the next sync. That is group commit: no timer, no tuning, batches grow on their own under load.
-- **64 writers without sync: ~70,000 jobs/s — slower.** Surprising at first. Without the sync the writer is so fast that batches stay tiny, and the bottleneck moves to `Store.Commit`: every apply calls `Broadcast`, which wakes all 64 waiting goroutines, and 63 go straight back to sleep. With sync on, batches are big, so that cost is paid less often. The lesson: remove one bottleneck and the next one shows up. Exercise 2 below explores it.
+- **64 writers without sync: ~70,000 jobs/s — slower.** Surprising, and **not yet explained**. Measured twice with 200,000 jobs, so it is real, but the cause has not been profiled. One suspect: every apply in `Store.Commit` calls `Broadcast`, which wakes every goroutine waiting for its turn, and most go straight back to sleep. That cost happens with sync on too, though, so it cannot be the whole story. Exercise 2 is how you find out. In an interview, "I measured something surprising and here is how I'd find the cause" is a stronger answer than a confident guess.
 - **Crash test: 31,132 acknowledged jobs over 10 kills, 0 lost.** The store held 47 *more* jobs than were acknowledged: they reached the disk, but the process died before telling anyone. That is normal and is why the guarantee is "nothing acknowledged is lost", not "nothing extra appears". Stage 2's idempotency keys deal with the extras.
 
 ## Interview questions
 
 **1. What is a torn write and how do you handle it?**
-A crash in the middle of writing a record leaves only part of it on disk. Each record starts with its length and a checksum. On restart, `Open` reads records until one is short or fails its checksum; in the last segment that can only be the write the crash interrupted, so the file is cut back to the last good record. That record was never acknowledged (the sync had not finished), so dropping it breaks no promise.
+A crash in the middle of writing a record leaves only part of it on disk. Each record starts with its length and a checksum. On restart, `Open` reads records until one is short or fails its checksum. In the last segment it *assumes* that is the write the crash interrupted, and cuts the file back to the last good record. If the assumption holds, that record was never acknowledged (its sync had not finished), so dropping it breaks no promise.
+
+Follow-up you will get: "what if it was a flipped bit in the middle, not a crash?" Then the cut also drops good, acknowledged records after it. One machine cannot tell the two cases apart. Earlier segments are not cut (a bad record there stops startup with `ErrCorrupt`), and a disk *read error* never triggers a cut. The real fix is replication in stage 5: a follower holds a copy of the dropped records. This trade-off is written down in `docs/LIMITS.md`.
 
 **2. Why a checksum if you already store the length?**
 The length tells you where a record should end, not whether the bytes are right. A crash can leave a full-length record whose payload is zeros or old data. CRC-32C catches that. CRC-32C specifically because modern CPUs compute it in hardware.

@@ -41,6 +41,6 @@ Laptop: Intel Core i5-11260H, NVMe SSD, Windows 11, Go 1.27.4. Measured 2026-12-
 | 64 | 200,000 | 92,000 – 97,000 |
 | 64, no sync (not durable) | 200,000 | 69,000 – 71,000 |
 
-One writer is limited by one disk sync per job. Many writers share each sync (group commit), so throughput grows with them. The no-sync run is slower because its batches stay small; see the reading guide.
+One writer is limited by one disk sync per job. Many writers share each sync (group commit), so throughput grows with them. Why the no-sync run is slower has not been profiled yet; see the reading guide.
 
 Crash test: 10 rounds of killing the process at a random moment while 8 goroutines commit jobs. Over 31,000 acknowledged jobs, 0 lost.
