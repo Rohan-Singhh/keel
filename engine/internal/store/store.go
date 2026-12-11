@@ -61,6 +61,13 @@ func (s *Store) Commit(e Event) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	// Apply exactly what the log holds, not the caller's event: encoding
+	// can change the payload bytes (JSON compaction and escaping), and the
+	// caller may reuse its buffer. Replay decodes these same bytes.
+	logged, err := DecodeEvent(payload)
+	if err != nil {
+		return Result{}, err
+	}
 	index, err := s.log.Append(payload)
 	if err != nil {
 		return Result{}, err
@@ -72,7 +79,7 @@ func (s *Store) Commit(e Event) (Result, error) {
 	for s.applied != index-1 {
 		s.turn.Wait()
 	}
-	r := s.state.Apply(e)
+	r := s.state.Apply(logged)
 	s.applied = index
 	s.turn.Broadcast()
 	return r, nil

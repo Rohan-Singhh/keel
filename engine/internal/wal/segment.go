@@ -113,9 +113,12 @@ func scanSegment(path string, wantFirst uint64, fn func(index uint64, payload []
 		if err == io.EOF {
 			return res, nil
 		}
-		if err != nil {
+		if errors.Is(err, errTorn) || errors.Is(err, errCorrupt) {
 			res.err = err
 			return res, nil
+		}
+		if err != nil {
+			return res, err // I/O error: not a statement about the data
 		}
 		buf = payload
 		if fn != nil {

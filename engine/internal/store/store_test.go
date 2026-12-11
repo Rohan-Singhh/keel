@@ -123,6 +123,55 @@ func TestConcurrentCommitOrder(t *testing.T) {
 	}
 }
 
+// Review fix: live state must hold exactly the bytes the log holds, even
+// when the caller's payload is not compact JSON or is changed afterwards.
+func TestLiveEqualsReplayForAnyPayload(t *testing.T) {
+	dir := t.TempDir()
+	s := mustOpenStore(t, dir, fastOpts)
+	payload := []byte(`{ "a" : "<b>" }`)
+	e := submit("j1", 1)
+	e.Payload = payload
+	mustCommit(t, s, e)
+	payload[3] = 'X' // caller reuses its buffer
+	live, _ := s.Job("j1")
+	s.Close()
+
+	s = mustOpenStore(t, dir, fastOpts)
+	defer s.Close()
+	replayed, _ := s.Job("j1")
+	if !reflect.DeepEqual(live, replayed) {
+		t.Fatalf("live payload %s, replayed %s", live.Payload, replayed.Payload)
+	}
+}
+
+// Review fix: a Job handed to a caller must not share memory with state.
+func TestJobCopyIsIndependent(t *testing.T) {
+	s := mustOpenStore(t, t.TempDir(), fastOpts)
+	defer s.Close()
+	r := mustCommit(t, s, submit("j1", 1))
+	r.Job.Payload[0] = 'X'
+	j, _ := s.Job("j1")
+	j.Payload[1] = 'Y'
+	if again, _ := s.Job("j1"); string(again.Payload) != `{"n":1}` {
+		t.Fatalf("stored payload changed to %s", again.Payload)
+	}
+}
+
+func TestOpenRejectsUnknownEventType(t *testing.T) {
+	dir := t.TempDir()
+	l, err := wal.Open(filepath.Join(dir, "wal"), wal.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Append([]byte(`{"t":"job_teleported","id":"x"}`)); err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	if _, err := Open(dir, Options{}); err == nil || !strings.Contains(err.Error(), "index 1") {
+		t.Fatalf("err = %v, want an error naming index 1", err)
+	}
+}
+
 func TestOpenRejectsBadEvent(t *testing.T) {
 	dir := t.TempDir()
 	l, err := wal.Open(filepath.Join(dir, "wal"), wal.Options{})

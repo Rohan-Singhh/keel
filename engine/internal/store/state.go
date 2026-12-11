@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 )
@@ -53,11 +54,11 @@ func (s *State) Apply(e Event) Result {
 	switch e.Type {
 	case EventJobSubmitted:
 		if j, ok := s.jobs[e.ID]; ok {
-			return Result{Job: *j, Err: ErrDuplicateID}
+			return Result{Job: j.clone(), Err: ErrDuplicateID}
 		}
-		j := &Job{ID: e.ID, Queue: e.Queue, Payload: e.Payload, Status: StatusPending, SubmittedAt: e.At}
+		j := &Job{ID: e.ID, Queue: e.Queue, Payload: bytes.Clone(e.Payload), Status: StatusPending, SubmittedAt: e.At}
 		s.jobs[e.ID] = j
-		return Result{Job: *j}
+		return Result{Job: j.clone()}
 
 	case EventJobCompleted:
 		j, ok := s.jobs[e.ID]
@@ -68,7 +69,7 @@ func (s *State) Apply(e Event) Result {
 			j.Status = StatusDone
 			j.CompletedAt = e.At
 		}
-		return Result{Job: *j}
+		return Result{Job: j.clone()}
 	}
 	// Unreachable for events that passed DecodeEvent or Encode.
 	return Result{Err: errors.New("store: unknown event type " + e.Type)}
@@ -80,7 +81,14 @@ func (s *State) Job(id string) (Job, bool) {
 	if !ok {
 		return Job{}, false
 	}
-	return *j, true
+	return j.clone(), true
+}
+
+// clone copies a job so the caller cannot change state through Payload.
+func (j *Job) clone() Job {
+	c := *j
+	c.Payload = bytes.Clone(j.Payload)
+	return c
 }
 
 // Len is the number of jobs.

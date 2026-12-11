@@ -42,6 +42,35 @@ func TestReadRecordTorn(t *testing.T) {
 	}
 }
 
+// failingReader returns data, then a read error that is not EOF (a disk I/O
+// error, say).
+type failingReader struct {
+	data []byte
+	err  error
+}
+
+func (r *failingReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, r.err
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	return n, nil
+}
+
+// Review fix: an I/O error is not a torn record. Treating it as one would
+// make Open cut off acknowledged records.
+func TestReadRecordIOErrorIsNotTorn(t *testing.T) {
+	errDisk := errors.New("disk read failed")
+	framed := appendRecord(nil, []byte("hello world"))
+	for _, cut := range []int{0, 3, headerSize, headerSize + 4} {
+		_, _, err := readRecord(&failingReader{data: framed[:cut], err: errDisk}, nil)
+		if !errors.Is(err, errDisk) {
+			t.Fatalf("cut %d: err = %v, want the disk error", cut, err)
+		}
+	}
+}
+
 func TestReadRecordZeroLength(t *testing.T) {
 	_, _, err := readRecord(bytes.NewReader(make([]byte, headerSize)), nil)
 	if !errors.Is(err, errTorn) {

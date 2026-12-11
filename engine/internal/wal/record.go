@@ -53,7 +53,7 @@ func readRecord(r io.Reader, buf []byte) (payload []byte, n int64, err error) {
 		if err == io.EOF {
 			return nil, 0, io.EOF
 		}
-		return nil, 0, errTorn // io.ErrUnexpectedEOF: header cut short
+		return nil, 0, shortRead(err)
 	}
 
 	length := binary.LittleEndian.Uint32(hdr[0:4])
@@ -71,10 +71,21 @@ func readRecord(r io.Reader, buf []byte) (payload []byte, n int64, err error) {
 		buf = make([]byte, length)
 	}
 	if _, err := io.ReadFull(r, buf); err != nil {
-		return nil, 0, errTorn
+		return nil, 0, shortRead(err)
 	}
 	if crc32.Checksum(buf, crcTable) != sum {
 		return nil, 0, errCorrupt
 	}
 	return buf, int64(headerSize) + int64(length), nil
+}
+
+// shortRead classifies a failed read inside a record. Running out of bytes
+// means the record is torn. Any other error (a disk I/O error) is passed up
+// unchanged: it says nothing about the data, so recovery must not cut the
+// log because of it.
+func shortRead(err error) error {
+	if err == io.EOF || err == io.ErrUnexpectedEOF {
+		return errTorn
+	}
+	return err
 }
