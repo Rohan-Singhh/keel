@@ -57,6 +57,11 @@ func (s *Service) Lease(ctx context.Context, req LeaseRequest) ([]store.Job, err
 	waitEnd := time.NewTimer(time.Duration(req.WaitMs) * time.Millisecond)
 	defer waitEnd.Stop()
 	for {
+		// A caller that has gone away must not get a lease committed for
+		// it: nobody would see the jobs, and each lease uses up an attempt.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		// Take the wake-up channel before looking, so a submit that lands
 		// between the look and the sleep still wakes us.
 		woken := s.wake.channel(req.Queue)

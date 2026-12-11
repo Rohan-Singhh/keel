@@ -126,3 +126,23 @@ func TestConcurrentWorkersNeverShareAJob(t *testing.T) {
 		t.Fatalf("Counts = %v", c)
 	}
 }
+
+// Review fix: a caller that has already gone away must not get a lease
+// committed for it. Nobody would see those jobs, and each lease burns an
+// attempt (with max_attempts 1, the job would go dead untouched).
+func TestLeaseForCancelledCallerCommitsNothing(t *testing.T) {
+	svc, st := newTestService(t, nil)
+	j := mustSubmit(t, svc, SubmitRequest{Queue: "q", MaxAttempts: 1})
+	before := st.LastIndex()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := svc.Lease(ctx, LeaseRequest{Queue: "q", Worker: "w"}); err == nil {
+		t.Fatal("lease for a cancelled caller returned no error")
+	}
+	if after := st.LastIndex(); after != before {
+		t.Fatalf("lease for a cancelled caller wrote %d records", after-before)
+	}
+	if got, _ := svc.Get(j.ID); got.Status != store.StatusPending || got.Attempt != 0 {
+		t.Fatalf("job changed: %+v", got)
+	}
+}

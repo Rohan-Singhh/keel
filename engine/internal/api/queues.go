@@ -29,9 +29,12 @@ func (s *server) lease(w http.ResponseWriter, r *http.Request) {
 		Queue: r.PathValue("queue"), Worker: b.Worker, Max: b.Max, LeaseMs: b.LeaseMs, WaitMs: b.WaitMs,
 	})
 	if r.Context().Err() != nil {
-		// The client left (or the server is shutting down) while we waited.
-		// Nobody is listening for an answer. If jobs were leased just
-		// before, their leases will simply expire.
+		// The client left, or the server is shutting down (keeld cancels
+		// every request's context before Shutdown). If the client left,
+		// nobody reads this; at shutdown it tells the worker the node went
+		// away, instead of an empty 200 that looks like "no jobs". If jobs
+		// were leased just before, their leases will simply expire.
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "request ended before an answer: client gone or node shutting down")
 		return
 	}
 	if err != nil {

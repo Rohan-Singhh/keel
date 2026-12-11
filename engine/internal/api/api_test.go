@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -294,5 +295,36 @@ func TestEventStream(t *testing.T) {
 	}
 	if got[1].Type != "lease_requested" || len(got[1].Jobs) != 1 || got[1].Queue != "q" {
 		t.Fatalf("second event: %+v", got[1])
+	}
+}
+
+// Review fix: a long poll cut off by server shutdown must not look like an
+// empty answer (200 with no body). It gets 503 and a JSON error.
+func TestLongPollAtShutdownAnswers503(t *testing.T) {
+	st, err := store.Open(t.TempDir(), store.Options{WAL: wal.Options{NoSync: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := queue.New(st, queue.Options{})
+	base, shutdown := context.WithCancel(context.Background())
+	ts := httptest.NewUnstartedServer(New(Config{Queue: svc, Store: st, NodeID: "n1", URL: "http://test"}))
+	ts.Config.BaseContext = func(net.Listener) context.Context { return base }
+	ts.Start()
+	t.Cleanup(func() {
+		ts.Close()
+		svc.Close()
+		st.Close()
+	})
+
+	time.AfterFunc(100*time.Millisecond, shutdown)
+	res, err := ts.Client().Post(ts.URL+"/v1/queues/q/lease", "application/json", strings.NewReader(`{"worker":"w","wait_ms":10000}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var env envelope
+	json.NewDecoder(res.Body).Decode(&env)
+	if res.StatusCode != http.StatusServiceUnavailable || env.Code != "unavailable" {
+		t.Fatalf("got %d %+v, want 503 unavailable", res.StatusCode, env)
 	}
 }

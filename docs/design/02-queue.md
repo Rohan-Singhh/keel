@@ -128,6 +128,7 @@ Errors are `{"error": "...", "code": "..."}`:
 | `lease_lost` | 409 | Wrong attempt, expired lease, or job not leased |
 | `not_dead` | 409 | Requeue of a job that is not dead |
 | `commit_failed` | 500 | The log write failed. The outcome is **unknown**: retry with an idempotency key |
+| `unavailable` | 503 | A long poll ended because the node is shutting down (added after the stage 2 review; before, it answered an empty 200) |
 
 The server has no write timeout (long polls and event streams stay open); a base context cancelled at shutdown ends them.
 

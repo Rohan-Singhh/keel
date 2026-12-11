@@ -4,7 +4,8 @@ import { toJob, toStats, type WireJob, type WireStats } from "./wire.js";
 /**
  * An error answer from the node: `status` is the HTTP status, `code` the
  * node's error code (`bad_request`, `not_found`, `lease_lost`, `not_dead`,
- * `commit_failed`).
+ * `commit_failed`, `unavailable`), or `bad_response` when the answer is not
+ * what the API promises.
  */
 export class KeelError extends Error {
   readonly status: number;
@@ -24,6 +25,18 @@ export interface ClientOptions {
    * following across several arrives with the cluster (stage 5).
    */
   urls: string[];
+}
+
+/**
+ * Reads `{"jobs": [...]}`. An answer without the list is the node's fault
+ * (stage 2's keeld sent an empty 200 to a long poll at shutdown); it is
+ * reported as an error rather than read as "no jobs".
+ */
+function jobList<P>(res: { jobs?: WireJob[] }): Job<P>[] {
+  if (!Array.isArray(res.jobs)) {
+    throw new KeelError(200, "bad_response", "node answered without a jobs list");
+  }
+  return res.jobs.map((j) => toJob<P>(j));
 }
 
 /** A thin client for the node's HTTP API. One method per endpoint. */
@@ -61,7 +74,7 @@ export class KeelClient {
       { worker: opts.worker, max: opts.max, lease_ms: opts.leaseMs, wait_ms: opts.waitMs },
       opts.signal,
     );
-    return res.jobs.map((j) => toJob<P>(j));
+    return jobList<P>(res);
   }
 
   /** Reports success for lease `attempt`. Throws KeelError `lease_lost` if the lease is gone. */
@@ -87,7 +100,7 @@ export class KeelClient {
   /** Up to 100 dead jobs of a queue, oldest first. */
   async dead(queue: string): Promise<Job[]> {
     const res = await this.request<{ jobs: WireJob[] }>("GET", `/v1/queues/${encodeURIComponent(queue)}/dead`);
-    return res.jobs.map((j) => toJob(j));
+    return jobList(res);
   }
 
   async stats(): Promise<Stats> {
