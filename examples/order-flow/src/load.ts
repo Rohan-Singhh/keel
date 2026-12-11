@@ -8,19 +8,30 @@ export interface LoadStatus {
   failed: number;
   total: number;
   perSecond: number;
+  /** Every nth order is placed out of stock (its charge is refunded); 0: none. */
+  outOfStockEvery: number;
+}
+
+/** What one placement is asked to do. */
+export interface Placement {
+  outOfStock: boolean;
 }
 
 export class LoadGenerator {
-  private status_: LoadStatus = { running: false, submitted: 0, failed: 0, total: 0, perSecond: 0 };
+  private status_: LoadStatus = { running: false, submitted: 0, failed: 0, total: 0, perSecond: 0, outOfStockEvery: 0 };
   private loop: Promise<void> | undefined;
 
-  constructor(private readonly place: () => Promise<unknown>) {}
+  constructor(private readonly place: (p: Placement) => Promise<unknown>) {}
 
-  /** Starts placing `total` orders, `perSecond` per second. Does nothing if already running. */
-  start(total: number, perSecond: number): void {
+  /**
+   * Starts placing `total` orders, `perSecond` per second, every
+   * `outOfStockEvery`th one out of stock (0: none). Does nothing if
+   * already running.
+   */
+  start(total: number, perSecond: number, outOfStockEvery = 0): void {
     if (this.status_.running) return;
-    this.status_ = { running: true, submitted: 0, failed: 0, total, perSecond };
-    this.loop = this.run(total, perSecond);
+    this.status_ = { running: true, submitted: 0, failed: 0, total, perSecond, outOfStockEvery };
+    this.loop = this.run(total, perSecond, outOfStockEvery);
   }
 
   /** Stops placing orders and waits for placements in flight. */
@@ -33,7 +44,7 @@ export class LoadGenerator {
     return { ...this.status_ };
   }
 
-  private async run(total: number, perSecond: number): Promise<void> {
+  private async run(total: number, perSecond: number, outOfStockEvery: number): Promise<void> {
     const gap = 1000 / perSecond;
     const begin = Date.now();
     const inFlight = new Set<Promise<void>>();
@@ -41,7 +52,8 @@ export class LoadGenerator {
       const wait = begin + started * gap - Date.now();
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       if (!this.status_.running) break;
-      const p: Promise<void> = this.place().then(
+      const outOfStock = outOfStockEvery > 0 && started % outOfStockEvery === outOfStockEvery - 1;
+      const p: Promise<void> = this.place({ outOfStock }).then(
         () => void this.status_.submitted++,
         () => void this.status_.failed++,
       );

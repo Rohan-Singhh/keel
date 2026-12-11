@@ -83,7 +83,8 @@ async function route(deps: AppDeps, files: Map<string, Buffer>, req: IncomingMes
       const body = await readBody(req);
       const total = int(body.total, 100, 1, 100_000, "total");
       const perSecond = int(body.perSecond, 20, 1, 500, "perSecond");
-      deps.load.start(total, perSecond);
+      const outOfStockEvery = int(body.outOfStockEvery, 0, 0, 100_000, "outOfStockEvery");
+      deps.load.start(total, perSecond, outOfStockEvery);
       return sendJSON(res, 202, deps.load.status());
     }
     case "POST /load/stop":

@@ -166,6 +166,7 @@ type ChaosReport struct {
 	Faults      bool              `json:"faults"`
 	FaultEvery  string            `json:"fault_every"`
 	WorkMs      int               `json:"work_ms"`
+	OOSEvery    int               `json:"out_of_stock_every"`
 	Check       VerifyReport      `json:"check"`
 	PlaceFailed int               `json:"placement_failures"`
 	Injected    map[FaultKind]int `json:"injected"`
@@ -182,6 +183,7 @@ type chaosFlags struct {
 	faults                bool
 	every                 time.Duration
 	workMs, leaseMs, conc int
+	oosEvery              int
 	root, data, jsonOut   string
 	base, appPort         int
 }
@@ -196,6 +198,7 @@ func runChaos(ctx context.Context, args []string, out io.Writer) error {
 	fs.BoolVar(&f.faults, "faults", true, "inject faults (false: a clean run, for throughput)")
 	fs.DurationVar(&f.every, "fault-every", 4*time.Second, "mean gap between faults")
 	fs.IntVar(&f.workMs, "work-ms", 50, "WORK_MS for the workers")
+	fs.IntVar(&f.oosEvery, "out-of-stock-every", 20, "every nth order is out of stock, so its charge is refunded (0: none)")
 	fs.IntVar(&f.leaseMs, "lease-ms", 5000, "LEASE_MS for the workers")
 	fs.IntVar(&f.conc, "concurrency", 8, "CONCURRENCY (jobs at once per queue) for each worker process")
 	fs.StringVar(&f.root, "root", ".", "repository root (bin/keeld and examples/order-flow/dist must be built)")
@@ -234,7 +237,7 @@ func runChaos(ctx context.Context, args []string, out io.Writer) error {
 func chaosRun(ctx context.Context, f chaosFlags, out io.Writer) (ChaosReport, error) {
 	rep := ChaosReport{
 		Date: time.Now().Format("2006-01-02 15:04"), Seed: f.seed, Orders: f.orders, Rate: f.rate, Workers: f.workers,
-		Faults: f.faults, FaultEvery: f.every.String(), WorkMs: f.workMs, Injected: map[FaultKind]int{},
+		Faults: f.faults, FaultEvery: f.every.String(), WorkMs: f.workMs, OOSEvery: f.oosEvery, Injected: map[FaultKind]int{},
 	}
 	root, err := filepath.Abs(f.root)
 	if err != nil {
@@ -283,8 +286,8 @@ func chaosRun(ctx context.Context, f chaosFlags, out io.Writer) (ChaosReport, er
 
 	sup := NewSupervisor(SupervisorConfig{Bin: bin, Nodes: nodes, Out: logf})
 	defer sup.Close()
-	fmt.Fprintf(out, "chaos: seed %d, %d orders at %d/s, %d worker processes, faults %v (every ~%v); logs in %s\n",
-		f.seed, f.orders, f.rate, f.workers, f.faults, f.every, logf.Name())
+	fmt.Fprintf(out, "chaos: seed %d, %d orders at %d/s (every %dth out of stock), %d worker processes, faults %v (every ~%v); logs in %s\n",
+		f.seed, f.orders, f.rate, f.oosEvery, f.workers, f.faults, f.every, logf.Name())
 	if err := sup.StartAll(); err != nil {
 		return rep, err
 	}
@@ -322,7 +325,7 @@ func chaosRun(ctx context.Context, f chaosFlags, out io.Writer) (ChaosReport, er
 	app := "http://" + appAddr
 
 	start := time.Now()
-	if err := postJSON(ctx, app+"/load/start", map[string]int{"total": f.orders, "perSecond": f.rate}, nil); err != nil {
+	if err := postJSON(ctx, app+"/load/start", map[string]int{"total": f.orders, "perSecond": f.rate, "outOfStockEvery": f.oosEvery}, nil); err != nil {
 		return rep, err
 	}
 	placed := make(chan loadStatus, 1)

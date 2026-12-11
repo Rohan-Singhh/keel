@@ -16,7 +16,7 @@ import { placeOrder } from "./shop.js";
 const cfg = config();
 const client = new KeelClient({ urls: cfg.keelUrls });
 const orders = new OrdersLog(cfg.ordersPath);
-const load = new LoadGenerator(() => placeOrder(client, orders));
+const load = new LoadGenerator((p) => placeOrder(client, orders, p));
 const server = createApp({
   client,
   orders,
