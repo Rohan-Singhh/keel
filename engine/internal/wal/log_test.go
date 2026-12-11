@@ -1,0 +1,367 @@
+package wal
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+)
+
+func mustOpen(t *testing.T, dir string, opts Options) *Log {
+	t.Helper()
+	l, err := Open(dir, opts)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	return l
+}
+
+func mustAppend(t *testing.T, l *Log, payload string) uint64 {
+	t.Helper()
+	i, err := l.Append([]byte(payload))
+	if err != nil {
+		t.Fatalf("Append(%q): %v", payload, err)
+	}
+	return i
+}
+
+func replayAll(t *testing.T, l *Log) []string {
+	t.Helper()
+	var out []string
+	var want uint64 = 1
+	err := l.Replay(func(i uint64, p []byte) error {
+		if i != want {
+			return fmt.Errorf("replay index %d, want %d", i, want)
+		}
+		want++
+		out = append(out, string(p))
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Replay: %v", err)
+	}
+	return out
+}
+
+func segmentFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		if _, ok := parseSegmentName(e.Name()); ok {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
+func TestOpenEmptyDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "wal")
+	l := mustOpen(t, dir, Options{})
+	defer l.Close()
+	if l.LastIndex() != 0 {
+		t.Fatalf("LastIndex = %d", l.LastIndex())
+	}
+	if n := len(segmentFiles(t, dir)); n != 1 {
+		t.Fatalf("%d segment files, want 1", n)
+	}
+}
+
+func TestAppendReplay(t *testing.T) {
+	l := mustOpen(t, t.TempDir(), Options{})
+	defer l.Close()
+	for i, p := range []string{"a", "b", "c"} {
+		if got := mustAppend(t, l, p); got != uint64(i+1) {
+			t.Fatalf("index %d, want %d", got, i+1)
+		}
+	}
+	if got := replayAll(t, l); fmt.Sprint(got) != "[a b c]" {
+		t.Fatalf("replay %v", got)
+	}
+}
+
+func TestReopenKeepsRecords(t *testing.T) {
+	dir := t.TempDir()
+	l := mustOpen(t, dir, Options{})
+	for i := 0; i < 100; i++ {
+		mustAppend(t, l, fmt.Sprintf("r%d", i))
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	l = mustOpen(t, dir, Options{})
+	defer l.Close()
+	if l.LastIndex() != 100 {
+		t.Fatalf("LastIndex = %d", l.LastIndex())
+	}
+	if got := mustAppend(t, l, "next"); got != 101 {
+		t.Fatalf("next index %d", got)
+	}
+	if got := replayAll(t, l); len(got) != 101 || got[0] != "r0" || got[100] != "next" {
+		t.Fatalf("replay len %d", len(got))
+	}
+}
+
+// fiveRecordSegment returns the bytes of a closed log holding "record-1" ..
+// "record-5", and the offset where record 4 ends.
+func fiveRecordSegment(t *testing.T) (data []byte, end4 int) {
+	t.Helper()
+	dir := t.TempDir()
+	l := mustOpen(t, dir, Options{})
+	for i := 1; i <= 5; i++ {
+		mustAppend(t, l, fmt.Sprintf("record-%d", i))
+	}
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, segmentName(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data, segmentHeaderSize + 4*(headerSize+len("record-1"))
+}
+
+func TestTornTailEveryOffset(t *testing.T) {
+	data, end4 := fiveRecordSegment(t)
+	for size := end4 + 1; size < len(data); size++ {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, segmentName(1)), data[:size], 0o644); err != nil {
+			t.Fatal(err)
+		}
+		l := mustOpen(t, dir, Options{})
+		if l.LastIndex() != 4 {
+			t.Fatalf("size %d: LastIndex = %d, want 4", size, l.LastIndex())
+		}
+		if got := replayAll(t, l); len(got) != 4 || got[3] != "record-4" {
+			t.Fatalf("size %d: replay %v", size, got)
+		}
+		if got := mustAppend(t, l, "after"); got != 5 {
+			t.Fatalf("size %d: append index %d", size, got)
+		}
+		l.Close()
+		l = mustOpen(t, dir, Options{})
+		if got := replayAll(t, l); len(got) != 5 || got[4] != "after" {
+			t.Fatalf("size %d: replay after reopen %v", size, got)
+		}
+		l.Close()
+	}
+}
+
+func TestCorruptTailRecordDropped(t *testing.T) {
+	data, end4 := fiveRecordSegment(t)
+	data[end4+headerSize] ^= 0xFF // first payload byte of record 5
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, segmentName(1)), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l := mustOpen(t, dir, Options{})
+	defer l.Close()
+	if l.LastIndex() != 4 {
+		t.Fatalf("LastIndex = %d, want 4", l.LastIndex())
+	}
+}
+
+func TestCorruptEarlierSegment(t *testing.T) {
+	dir := t.TempDir()
+	l := mustOpen(t, dir, Options{SegmentBytes: 256})
+	for len(segmentFiles(t, dir)) < 3 {
+		mustAppend(t, l, "thirty-two bytes of payload data")
+	}
+	l.Close()
+	path := filepath.Join(dir, segmentName(1))
+	data, _ := os.ReadFile(path)
+	data[segmentHeaderSize+headerSize] ^= 0xFF
+	os.WriteFile(path, data, 0o644)
+
+	_, err := Open(dir, Options{SegmentBytes: 256})
+	if !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("err = %v, want ErrCorrupt", err)
+	}
+}
+
+func TestSegmentRolling(t *testing.T) {
+	dir := t.TempDir()
+	opts := Options{SegmentBytes: 256}
+	l := mustOpen(t, dir, opts)
+	for i := 0; i < 200; i++ {
+		mustAppend(t, l, fmt.Sprintf("%032d", i))
+	}
+	if n := len(segmentFiles(t, dir)); n < 2 {
+		t.Fatalf("%d segments, want more than 1", n)
+	}
+	if got := replayAll(t, l); len(got) != 200 || got[199] != fmt.Sprintf("%032d", 199) {
+		t.Fatalf("replay len %d", len(got))
+	}
+	l.Close()
+	l = mustOpen(t, dir, opts)
+	defer l.Close()
+	if l.LastIndex() != 200 || len(replayAll(t, l)) != 200 {
+		t.Fatalf("after reopen LastIndex = %d", l.LastIndex())
+	}
+}
+
+func TestConcurrentAppend(t *testing.T) {
+	l := mustOpen(t, t.TempDir(), Options{NoSync: true})
+	defer l.Close()
+	const goroutines, each = 64, 200
+	var mu sync.Mutex
+	wrote := map[uint64]string{}
+	var wg sync.WaitGroup
+	for g := 0; g < goroutines; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < each; i++ {
+				p := fmt.Sprintf("g%d-%d", g, i)
+				idx, err := l.Append([]byte(p))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				mu.Lock()
+				if _, dup := wrote[idx]; dup {
+					t.Errorf("index %d handed out twice", idx)
+				}
+				wrote[idx] = p
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if len(wrote) != goroutines*each {
+		t.Fatalf("%d indexes, want %d", len(wrote), goroutines*each)
+	}
+	got := replayAll(t, l)
+	for i, p := range got {
+		if wrote[uint64(i+1)] != p {
+			t.Fatalf("index %d: replay %q, appended %q", i+1, p, wrote[uint64(i+1)])
+		}
+	}
+}
+
+func TestGroupCommitBatches(t *testing.T) {
+	l := mustOpen(t, t.TempDir(), Options{})
+	defer l.Close()
+	const goroutines, each = 64, 50
+	var wg sync.WaitGroup
+	for g := 0; g < goroutines; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < each; i++ {
+				if _, err := l.Append([]byte("x")); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	syncs := l.syncCount.Load()
+	t.Logf("%d appends, %d syncs", goroutines*each, syncs)
+	if syncs >= goroutines*each {
+		t.Fatalf("%d syncs for %d appends: no batching", syncs, goroutines*each)
+	}
+}
+
+func TestOpenIgnoresStrayFiles(t *testing.T) {
+	dir := t.TempDir()
+	l := mustOpen(t, dir, Options{})
+	mustAppend(t, l, "a")
+	mustAppend(t, l, "b")
+	mustAppend(t, l, "c")
+	l.Close()
+	for _, name := range []string{"notes.txt", "LOCK", "5.tmp"} {
+		os.WriteFile(filepath.Join(dir, name), []byte("junk"), 0o644)
+	}
+	l = mustOpen(t, dir, Options{})
+	defer l.Close()
+	if got := replayAll(t, l); fmt.Sprint(got) != "[a b c]" {
+		t.Fatalf("replay %v", got)
+	}
+}
+
+func TestAppendAfterClose(t *testing.T) {
+	l := mustOpen(t, t.TempDir(), Options{})
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Append([]byte("x")); !errors.Is(err, ErrClosed) {
+		t.Fatalf("err = %v, want ErrClosed", err)
+	}
+	if err := l.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+}
+
+func TestAppendRejectsBadPayload(t *testing.T) {
+	l := mustOpen(t, t.TempDir(), Options{})
+	defer l.Close()
+	mustAppend(t, l, "first")
+	if _, err := l.Append(nil); !errors.Is(err, ErrEmpty) {
+		t.Fatalf("nil: err = %v", err)
+	}
+	if _, err := l.Append([]byte{}); !errors.Is(err, ErrEmpty) {
+		t.Fatalf("empty: err = %v", err)
+	}
+	if _, err := l.Append(make([]byte, MaxPayload+1)); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("too large: err = %v", err)
+	}
+	if got := mustAppend(t, l, "second"); got != 2 {
+		t.Fatalf("index after rejects = %d, want 2", got)
+	}
+}
+
+func TestReplayStopsOnCallbackError(t *testing.T) {
+	l := mustOpen(t, t.TempDir(), Options{})
+	defer l.Close()
+	for _, p := range []string{"a", "b", "c"} {
+		mustAppend(t, l, p)
+	}
+	errStop := errors.New("stop")
+	var seen []uint64
+	err := l.Replay(func(i uint64, _ []byte) error {
+		seen = append(seen, i)
+		if i == 2 {
+			return errStop
+		}
+		return nil
+	})
+	if !errors.Is(err, errStop) || len(seen) != 2 {
+		t.Fatalf("err = %v, seen %v", err, seen)
+	}
+}
+
+func TestPartialHeaderLastSegment(t *testing.T) {
+	dir := t.TempDir()
+	opts := Options{SegmentBytes: 256}
+	l := mustOpen(t, dir, opts)
+	for len(segmentFiles(t, dir)) < 2 {
+		mustAppend(t, l, "thirty-two bytes of payload data")
+	}
+	l.Close()
+	l = mustOpen(t, dir, opts)
+	last := l.LastIndex()
+	l.Close()
+
+	partial := filepath.Join(dir, segmentName(last+1))
+	if err := os.WriteFile(partial, []byte("KEELWAL"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l = mustOpen(t, dir, opts)
+	defer l.Close()
+	if _, err := os.Stat(partial); !os.IsNotExist(err) {
+		t.Fatalf("partial segment still present: %v", err)
+	}
+	if l.LastIndex() != last {
+		t.Fatalf("LastIndex = %d, want %d", l.LastIndex(), last)
+	}
+	if got := mustAppend(t, l, "continues"); got != last+1 {
+		t.Fatalf("append index %d, want %d", got, last+1)
+	}
+}
