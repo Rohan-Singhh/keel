@@ -23,15 +23,17 @@ The owner, sharing a screen in an interview, and the person watching. They need,
 | Derive every counter from the stream | One source of truth | Rejected: the stream only shows changes *after* the page connected. Counts of workflows that changed before that cannot be derived. Counters come from `GET /v1/stats`, refreshed every second |
 | **Stream for changes, snapshots for totals** | Two sources | **Chosen.** Each number has one stated source (table below) |
 | A state library (Redux, Zustand) | Familiar | Rejected: runtime dependencies are only `react` and `react-dom`. `useReducer` with a pure reducer is enough and is what the tests exercise |
-| Detail of a clicked order in a modal | Familiar | Rejected: rows churn under load (ten new orders a second), and a modal blocks the live view. The detail is a panel beside the list that keeps the chosen order even after its row scrolls out |
+| Detail of a clicked order in a modal | Familiar | Rejected: rows churn under load, and a modal blocks the live view. The detail is a panel beside the list that keeps the chosen order even after its row scrolls out |
+| One fixed load rate | Fewer controls | Rejected after trying it: at 10 orders a second the 10 newest rows are all at their first step, so nobody sees an order finish. The page offers 2, 10 and 50 a second, default 2: slow enough to watch one order walk its four steps, 50 to show the node under load |
 
 ## Screen
 
 ```
- Keel control room                                     Stream: live
- Healthy. One node; n1 is the leader of term 0.
-
- [Start load] [Stop load] [Verify]   Placing 10 orders a second, 132 so far
+ [mark] Keel | Control room                             (•) Live
+ ----------------------------------------------------------------------
+ • Healthy                                 Orders per second [2|10|50]
+ One node; n1 is the leader of term 0.     [Start load] [Stop load] [Verify]
+                                           Placing 2 orders a second. 132 so far.
 
  Submitted     Completed      Lost              Duplicated
  1,204         1,180          0                 0
@@ -48,10 +50,12 @@ The owner, sharing a screen in an interview, and the person watching. They need,
  ...                                        | ...
 ```
 
-- **Mobile first.** Below 60rem everything is one column in the order above: status, controls, counters (two by two), node, orders, order detail, events. From 60rem the orders take the wide left column and the node card and events sit in a right rail.
-- **Colour carries state only**, from the shop page's harbor palette: grey paper, navy ink, signal yellow for "in motion" (a running step, the leader badge, the primary action), deep blue for done, red for failed, lost or down. Everything else is ink on paper.
-- **Motion only where it explains something**: a step segment's fill changes colour over 200 ms (a job moving); the leader badge and a node card's role animate when the role changes (stage 5's failover); the newest event row fades from yellow to paper. All of it is off under `prefers-reduced-motion`.
-- **Accessibility**: real headings and lists; each step segment has its name and state as text, not only colour; visible focus ring; the stream status is a polite live region (the event feed is not, it would flood a screen reader); disabled lab buttons point to their hint with `aria-describedby`.
+- **Visual direction: a chart room.** Cool paper (`#f3f5f6`), white panels with a 1px rule and the faintest shadow, navy ink, and one sharp accent, signal-flag amber, which only ever means "in motion": a running step, the leader badge, the button that starts work. Deep blue means done; red means failed, refunded, lost or down. Nothing else has colour. One type family (the platform's UI face, Segoe UI Variable on Windows, SF on macOS) with tabular numbers everywhere, a small scale for UI (12, 13, 15, 18 px) and one big step for the status (40 px, 28 on phones). Spacing is a 4 px grid. The shop page uses the same tokens, top bar, panel and track, so the two pages read as one product.
+- **Light only.** A dark theme would need every state checked twice; one theme done fully is better than two half done.
+- **Mobile first.** Below 48rem everything is one column: status, rate and buttons, counters two by two, node, orders, order detail, events. From 48rem the counters go four across; from 64rem the status and controls share a row and the board splits: orders on the wide left, the node card and events on the right, and an opened order at the top of the right column beside the row that was clicked.
+- **Designed states.** Before the first answer the status reads "Checking". With keeld down: "Node unreachable" in red, the node panel says it will come back when keeld answers, the orders panel shows an empty track and "Waiting for the event stream", the feed says "Not connected", and the load buttons are disabled with a line saying the order app is not answering. When the node answers but the stream dropped, a banner says the page is reconnecting and will re-read state. Before any order, the orders panel draws an empty four-step track and says how to start. Disabled lab buttons are dashed, with a lock icon and "Needs the 3-node lab (stage 5)".
+- **Motion only where it explains something**: a step bar's colour changes over 240 ms (a job moving on); a counter that changes plays a 240 ms tick; the role badge scales in when a role changes (stage 5's failover); the newest event row fades from amber to white. All of it is off under `prefers-reduced-motion`.
+- **Accessibility**: AA contrast for every text colour (measured, listed in `tokens.css`); real headings, lists and a `dl` for the counters; each step has its name and state as text, not only colour; the rate picker is real radio buttons; focus is a 2px outline that no component shadow can hide; the stream status is a polite live region (the event feed is not, it would flood a screen reader); disabled lab buttons point to their hint with `aria-describedby`; opening an order moves focus to its panel.
 
 ## Data sources
 
@@ -67,7 +71,7 @@ The owner, sharing a screen in an interview, and the person watching. They need,
 | Order detail (full history) | `GET /v1/workflows/{id}` | on click, and again when that order changes |
 | Event feed | `/v1/events` frames | live |
 
-"Submitted" before Verify is the number of workflows the node holds, which equals the orders the shop placed as long as only the shop starts workflows on this node (true in the demo). Submitted and Completed are captioned "live"; Lost and Duplicated show "not checked yet" until Verify, then the checker's numbers captioned with when they were checked and against how many orders. So no counter mixes two sources, and each says which one it has.
+"Submitted" before Verify is the number of workflows the node holds, which equals the orders the shop placed as long as only the shop starts workflows on this node (true in the demo). Submitted and Completed are captioned "live"; Lost and Duplicated show a dash and "Press Verify to check" until Verify, then the checker's numbers captioned with when they were checked and against how many orders. So no counter mixes two sources, and each says which one it has.
 
 Polling pauses while the tab is hidden. Three small local requests a second is nothing for one laptop.
 
@@ -96,7 +100,7 @@ The workflow fetches in step 2 happen after the stats read, so they may already 
 - Each workflow in `frame.workflows` replaces that row's status, current step and step statuses, and keeps the attempts the page already knows. A workflow the page has never seen is added (an order placed after the snapshot).
 - Each job in `frame.job`, `frame.jobs` (a lease), `frame.dead` that belongs to a workflow step (not an undo job) sets that step's `attempt` and `lastError`. `attempt > 1` is drawn as "try 2".
 - The frame is described in words and put at the top of the feed. Heartbeats and lease requests that handed out nothing change no order, so they are left out of the feed (they still move `applied`). The feed keeps 40 entries.
-- Rows are kept for the 30 newest workflows; 8 are drawn.
+- Rows are kept for the 30 newest workflows; 10 are drawn.
 
 **Resync.** An `event: resync` message means the node threw away frames this page had not read yet (its buffer of 256 filled). Action `resync` → `stream = "syncing"`, empty buffer, a feed line saying so, and the hook fetches a new snapshot exactly as in step 2. Stats are re-read at once too.
 
@@ -119,7 +123,7 @@ With one node (stage 4) only the first and last rows can happen. Stage 5 fills t
 
 | Button | Stage 4 | Stage 5 |
 |---|---|---|
-| Start load | `POST /shop/load/start {total: 10000, perSecond: 10}` | same |
+| Start load | `POST /shop/load/start {total: 10000, perSecond}`, `perSecond` from the 2 / 10 / 50 picker | same |
 | Stop load | `POST /shop/load/stop` | same |
 | Verify | `POST /shop/load/verify {waitMs: 10000}`; the button says "Verifying…" until the checker answers | same |
 | Kill, Restart, Cut network | disabled, with "Needs the 3-node lab (stage 5)" | `keellab`'s lab API, through `src/api/lab.ts` |
@@ -133,11 +137,11 @@ With one node (stage 4) only the first and last rows can happen. Stage 5 fills t
 | `keeld` | 7070 | `go run ./cmd/keeld` or the demo script |
 | order-flow app (shop + load API) | 3000 | `npm run app -w @keel/order-flow` |
 | order-flow workers | none | `npm run workers -w @keel/order-flow` |
-| dashboard (Vite dev server) | 5173 | `npm run dev -w dashboard` |
+| dashboard (Vite dev server) | 5173 | `npm run dev -w @keel/dashboard` |
 
 The page only uses paths on its own origin, so there is no CORS to configure: Vite proxies `/v1/*` to keeld (`KEEL_URL`, default `http://127.0.0.1:7070`) and `/shop/*` to the order app (`SHOP_URL`, default `http://127.0.0.1:3000`), dropping the `/shop` prefix. In stage 5 `keellab` serves the built page and does the same proxying, plus `/lab/*`.
 
-`npm run demo:one` (root) builds keeld and the order app, starts keeld (data in `data/demo-one/`), the app, the workers and the Vite dev server, prints the URL, and on Ctrl-C stops all four. It is a plain Node script (`scripts/demo-one.mjs`) that spawns each program directly, with no shell, so killing a child kills that program on Windows too.
+`npm run demo:one` (root) builds keeld and the order app, starts keeld (data in `data/demo-one/`), the app, the workers and the Vite dev server, prints the URL, and on Ctrl-C stops all four. It also stops them if any one exits, or if the process that started the script disappears (on Windows a killed parent sends no signal, so the script checks once a second). It is a plain Node script (`scripts/demo-one.mjs`) that spawns each program directly, with no shell, so killing a child kills that program on Windows too.
 
 ## Files
 
@@ -146,18 +150,26 @@ dashboard/
   index.html, vite.config.ts, tsconfig.json, vitest.config.ts, package.json
   src/main.tsx                 mounts <App>
   src/App.tsx                  the page layout; no logic
+  src/format.ts                numbers, times, and state words shown to people
   src/api/types.ts             wire shapes (snake_case, as the node sends them)
-  src/api/http.ts              getJSON / postJSON and the endpoints used
-  src/api/sse.ts               SSE parser (pure) and openEventStream (fetch)
+  src/api/http.ts              keelApi and shopApi: the endpoints used, HttpError
+  src/api/sse.ts               SSE parser (pure) and readEventStream (fetch)
   src/api/lab.ts               the lab client; disabled until stage 5
   src/state/reducer.ts         stream → state: snapshot, frames, resync, dedupe
   src/state/describe.ts        a frame in words, for the feed
   src/state/cluster.ts         clusterStatus
-  src/state/useControlRoom.ts  wires stream, snapshot, polling and the reducer
-  src/components/*.tsx         one small component per box on the screen
+  src/state/snapshot.ts        loadSnapshot: stats, then orders, then workflows
+  src/state/useEventStream.ts  the stream loop: open, snapshot, resync, backoff
+  src/state/usePolling.ts      cluster, stats and load once a second
+  src/state/useLoadControls.ts Start, Stop, Verify, the rate, the last check
+  src/state/useControlRoom.ts  composes the three hooks
+  src/components/*.tsx         one small component per box: TopBar, StatusLine,
+                               LoadControls, Counters, Panel, Track,
+                               WorkflowList, WorkflowDetail, NodeCards, EventFeed
   src/styles/tokens.css        the design tokens (CSS variables)
   src/styles/app.css           layout and components
-  test/*.test.ts               reducer, parser, describe, cluster; smoke test against a real keeld
+  test/*.test.ts               parser, clients, reducer, describe, cluster;
+                               smoke test against a real keeld
 ```
 
 ## Tests
@@ -171,6 +183,7 @@ dashboard/
 | Reducer: `resync` and `closed` go back to buffering; a later snapshot catches up | Resync and reconnect |
 | Feed: newest first, capped, heartbeats left out | Feed rules |
 | `clusterStatus`: unreachable, healthy, electing, no majority | Status line, ready for stage 5 |
+| HTTP clients: paths, bodies, the `/shop` prefix, errors from non-JSON answers; the lab stub rejects | The page calls what the design says, and says why a call failed |
 | Smoke (real keeld): open the stream, submit a job and start a workflow over HTTP, see their frames arrive and reduce to the right state | The client works against the real node, not just fixtures |
 
 The page itself is checked by hand in a browser at desktop and mobile width (PRD section 9): every button clicked, no console errors.
