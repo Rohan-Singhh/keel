@@ -40,9 +40,9 @@ Results on this laptop swing 2–3× between runs minutes apart (the same build 
 |---|---|---|
 | 1 | 20,000 | 1,000 – 3,750 |
 | 8 | 20,000 | 3,600 – 15,500 |
-| 64 | 200,000 | 37,000 – 97,000 |
-| 64, no sync (not durable) | 200,000 | 30,000 – 71,000 |
+| 64 | 200,000 | 17,600 – 97,000 |
+| 64, no sync (not durable) | 200,000 | 37,000 – 71,000 |
 
-One writer is limited by one disk sync per job. Many writers share each sync (group commit), so throughput grows with them. Why the no-sync run is slower has not been profiled yet; see the reading guide.
+One writer is limited by one disk sync per job. Many writers share each sync (group commit), so throughput grows with them. When the disk was fast, the no-sync run was oddly *slower* than the synced one; when the disk was slow it was faster, as expected. Not yet profiled; see the reading guide.
 
 Crash test: 10 rounds of killing the process at a random moment while 8 goroutines commit jobs. Runs so far acknowledged between 9,000 and 31,000 jobs each, with 0 lost in every run.
