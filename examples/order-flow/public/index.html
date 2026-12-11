@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keel shop</title>
+  <link rel="stylesheet" href="/shop.css">
+  <script src="/shop.js" defer></script>
+</head>
+<body>
+  <main>
+    <section class="product" aria-labelledby="product-name">
+      <h1 id="product-name">Keel mug</h1>
+      <p class="price">$18.00</p>
+      <p class="blurb">Stoneware, 350 ml. Each order runs as a Keel workflow: charge the card, reserve stock, send the email, book the courier.</p>
+
+      <form id="order-form">
+        <label class="check">
+          <input type="checkbox" name="outOfStock" id="out-of-stock">
+          <span>Simulate out of stock (the charge is refunded)</span>
+        </label>
+        <button type="submit" id="place">Place order</button>
+        <p id="message" class="message" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+
+    <section class="orders" aria-labelledby="orders-title">
+      <h2 id="orders-title">Orders</h2>
+      <p id="empty" class="empty">No orders yet. Place one to watch it move through each step.</p>
+      <ol id="order-list" class="order-list"></ol>
+    </section>
+  </main>
+</body>
+</html>

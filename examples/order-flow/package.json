@@ -1,0 +1,24 @@
+{
+  "name": "@keel/order-flow",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Keel demo: an order workflow (charge, reserve, email, courier; refund on failure), a shop page, workers that record side effects, and a load API with a checker.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "npm run build -w @keel/sdk && tsc -p tsconfig.build.json",
+    "app": "node dist/app.js",
+    "workers": "node dist/workers.js",
+    "test": "npm run build -w @keel/sdk && tsc --noEmit && vitest run"
+  },
+  "dependencies": {
+    "@keel/sdk": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -3,7 +3,8 @@
   "private": true,
   "description": "Keel: a learning-grade durable job queue and workflow engine. npm workspaces for the TypeScript parts.",
   "workspaces": [
-    "sdk-ts"
+    "sdk-ts",
+    "examples/order-flow"
   ],
   "scripts": {
     "test": "npm test --workspaces"
