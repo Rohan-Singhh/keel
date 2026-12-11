@@ -127,7 +127,7 @@ setInterval(() => {
   }
 }, 1000).unref();
 
-const appEnv = { KEEL_URL: keelUrl, PORT: shopPort, DATA_DIR: join(dataDir, "order-flow") };
+const appEnv = { KEEL_URL: keelUrl, PORT: shopPort, DATA_DIR: join(dataDir, "order-flow"), PARENT_PID: String(process.pid) };
 try {
   await start("keeld", keeld, ["-addr", `127.0.0.1:${keelPort}`, "-data", join(dataDir, "node1")], { ready: /keeld listening on/ });
   await start("app", process.execPath, [join(root, "examples/order-flow/dist/app.js")], { env: appEnv, ready: /listening on/ });

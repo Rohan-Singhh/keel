@@ -1,20 +1,20 @@
 // The order app: serves the shop page, the orders API and the load API.
 //
-//   KEEL_URL=http://127.0.0.1:7070 PORT=3000 DATA_DIR=data/order-flow node dist/app.js
+//   KEEL_URL=http://127.0.0.1:7070 (or KEEL_URLS=url1,url2,url3 for a cluster) PORT=3000 DATA_DIR=data/order-flow node dist/app.js
 //
 // Prints "order-flow app listening on http://HOST:PORT" once the port is
 // open (PORT=0 picks a free one).
 
 import { fileURLToPath } from "node:url";
 import { KeelClient } from "@keel/sdk";
-import { config, envInt } from "./config.js";
+import { config, envInt, watchParent } from "./config.js";
 import { LoadGenerator } from "./load.js";
 import { OrdersLog } from "./orders.js";
 import { createApp } from "./server.js";
 import { placeOrder } from "./shop.js";
 
 const cfg = config();
-const client = new KeelClient({ urls: [cfg.keelUrl] });
+const client = new KeelClient({ urls: cfg.keelUrls });
 const orders = new OrdersLog(cfg.ordersPath);
 const load = new LoadGenerator(() => placeOrder(client, orders));
 const server = createApp({
@@ -32,8 +32,9 @@ server.listen(envInt(process.env, "PORT", 3000), process.env.HOST ?? "127.0.0.1"
   }
 });
 
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.once(signal, () => {
-    void load.stop().then(() => server.close(() => process.exit(0)));
-  });
-}
+const shutdown = (): void => {
+  void load.stop().then(() => server.close(() => process.exit(0)));
+};
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, shutdown);
+// PARENT_PID (set by keellab): stop when the program that started us is gone.
+watchParent(process.env.PARENT_PID, () => process.exit(0));
