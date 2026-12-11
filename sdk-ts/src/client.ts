@@ -1,5 +1,15 @@
-import type { Job, LeaseOptions, Stats, SubmitOptions, SubmitResult } from "./types.js";
-import { toJob, toStats, type WireJob, type WireStats } from "./wire.js";
+import type {
+  Job,
+  LeaseOptions,
+  StartWorkflowOptions,
+  StartWorkflowResult,
+  Stats,
+  SubmitOptions,
+  SubmitResult,
+  Workflow,
+  WorkflowDef,
+} from "./types.js";
+import { stepToWire, toJob, toStats, toWorkflow, type WireJob, type WireStats, type WireWorkflow } from "./wire.js";
 
 /**
  * An error answer from the node: `status` is the HTTP status, `code` the
@@ -101,6 +111,32 @@ export class KeelClient {
   async dead(queue: string): Promise<Job[]> {
     const res = await this.request<{ jobs: WireJob[] }>("GET", `/v1/queues/${encodeURIComponent(queue)}/dead`);
     return jobList(res);
+  }
+
+  /**
+   * Starts a workflow: its steps run one after another as jobs (and
+   * timers). `input` must be a plain object; each step receives it merged
+   * with every earlier step's result. With an idempotency key already used
+   * for this workflow name, returns the first workflow instead.
+   */
+  async startWorkflow<I extends object>(
+    def: WorkflowDef,
+    input: I,
+    opts: StartWorkflowOptions = {},
+  ): Promise<StartWorkflowResult<I>> {
+    const res = await this.request<{ workflow: WireWorkflow; duplicate: boolean }>("POST", "/v1/workflows", {
+      name: def.name,
+      steps: def.steps.map(stepToWire),
+      input,
+      idempotency_key: opts.idempotencyKey,
+    });
+    return { workflow: toWorkflow<I>(res.workflow), duplicate: res.duplicate };
+  }
+
+  /** A workflow with its steps and full history. */
+  async getWorkflow<I = unknown>(id: string): Promise<Workflow<I>> {
+    const res = await this.request<{ workflow: WireWorkflow }>("GET", `/v1/workflows/${encodeURIComponent(id)}`);
+    return toWorkflow<I>(res.workflow);
   }
 
   async stats(): Promise<Stats> {

@@ -8,28 +8,42 @@ import { join } from "node:path";
 
 export interface Node {
   url: string;
-  /** Kills the process (TerminateProcess on Windows) and deletes its data. */
+  dataDir: string;
+  /** Kills the process (TerminateProcess on Windows) and keeps its data, to restart on it. */
+  kill: () => Promise<void>;
+  /** Kills the process and deletes its data. */
   stop: () => Promise<void>;
 }
 
+export interface StartOptions {
+  /** Reuse this data directory (a restart). Default: a fresh temp directory. */
+  dataDir?: string;
+  /** Extra keeld flags. */
+  args?: string[];
+}
+
 /**
- * Runs keeld on a free port (-addr 127.0.0.1:0) with a fresh data dir and
- * short retry delays, and resolves once it prints its URL.
+ * Runs keeld on a free port (-addr 127.0.0.1:0) with short retry delays and
+ * a 10 ms timer tick, and resolves once it prints its URL.
  */
-export async function startKeeld(bin: string): Promise<Node> {
-  const dataDir = await mkdtemp(join(tmpdir(), "keel-sdk-test-"));
-  const child = spawn(bin, ["-addr", "127.0.0.1:0", "-data", dataDir, "-retry-base", "20ms", "-retry-cap", "100ms"], {
+export async function startKeeld(bin: string, opts: StartOptions = {}): Promise<Node> {
+  const dataDir = opts.dataDir ?? (await mkdtemp(join(tmpdir(), "keel-sdk-test-")));
+  const flags = ["-addr", "127.0.0.1:0", "-data", dataDir, "-retry-base", "20ms", "-retry-cap", "100ms", "-timer-tick", "10ms"];
+  const child = spawn(bin, [...flags, ...(opts.args ?? [])], {
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stderr = "";
   child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
 
-  const stop = async (): Promise<void> => {
+  const kill = async (): Promise<void> => {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = once(child, "exit");
       child.kill();
       await exited;
     }
+  };
+  const stop = async (): Promise<void> => {
+    await kill();
     // Windows may hold the files a moment after exit.
     await rm(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   };
@@ -51,7 +65,7 @@ export async function startKeeld(bin: string): Promise<Node> {
         reject(new Error(`keeld exited with ${code}: ${stderr}`));
       });
     });
-    return { url, stop };
+    return { url, dataDir, kill, stop };
   } catch (err) {
     await stop();
     throw err;

@@ -31,6 +31,10 @@ export interface Job<P = unknown> {
   result?: unknown;
   submittedAt: number;
   completedAt?: number;
+  /** Set on jobs a workflow created: the workflow, the step index, and whether this is the step's undo job. */
+  workflowId?: string;
+  step?: number;
+  compensation?: boolean;
 }
 
 export interface SubmitOptions {
@@ -62,6 +66,108 @@ export interface LeaseOptions {
 export interface Stats {
   queues: Record<string, Record<JobStatus, number>>;
   dead: number;
+  workflows: Record<WorkflowStatus, number>;
   appliedIndex: number;
   lastIndex: number;
+}
+
+// Workflows (stage 3).
+
+/** A step that runs as a job in `queue`. */
+export interface TaskStep {
+  kind: "task";
+  name: string;
+  queue: string;
+  /** Attempts before the step fails for good. Node default: 5. */
+  maxAttempts?: number;
+  /** If a later step fails for good, an undo job for this step runs here. */
+  compensateQueue?: string;
+}
+
+/** A durable timer: the workflow waits `ms` milliseconds, across restarts. */
+export interface SleepStep {
+  kind: "sleep";
+  ms: number;
+  name?: string;
+}
+
+export type StepDef = TaskStep | SleepStep;
+
+/** A named, ordered list of steps. Make one with defineWorkflow(). */
+export interface WorkflowDef {
+  readonly name: string;
+  readonly steps: readonly StepDef[];
+}
+
+export type WorkflowStatus = "running" | "completed" | "failed" | "compensating" | "compensated";
+
+export type StepStatus =
+  | "pending"
+  | "running"
+  | "sleeping"
+  | "done"
+  | "failed"
+  | "compensating"
+  | "compensated"
+  | "compensation_failed";
+
+/** One step of a running workflow: its definition plus what happened to it. Times are Unix ms. */
+export interface WorkflowStep {
+  index: number;
+  kind: "task" | "sleep";
+  name?: string;
+  queue?: string;
+  maxAttempts?: number;
+  compensateQueue?: string;
+  ms?: number;
+  status: StepStatus;
+  jobId?: string;
+  compensationJobId?: string;
+  /** The payload the step received: the workflow input plus every earlier result. */
+  input?: unknown;
+  result?: unknown;
+  fireAt?: number;
+  startedAt?: number;
+  finishedAt?: number;
+}
+
+/** One thing that happened to a workflow (step started, attempt failed, timer fired, ...). */
+export interface HistoryEntry {
+  at: number;
+  kind: string;
+  /** Absent for entries about the workflow as a whole. */
+  step?: number;
+  /** About the step's undo job. */
+  undo: boolean;
+  attempt?: number;
+  worker?: string;
+  error?: string;
+}
+
+export interface Workflow<I = unknown> {
+  id: string;
+  name: string;
+  idempotencyKey?: string;
+  status: WorkflowStatus;
+  input: I;
+  /** Once completed: the last step's payload merged with its result. */
+  output?: unknown;
+  error?: string;
+  /** The step running or sleeping now; steps.length once completed. */
+  currentStep: number;
+  steps: WorkflowStep[];
+  history: HistoryEntry[];
+  startedAt: number;
+  finishedAt?: number;
+}
+
+export interface StartWorkflowOptions {
+  /** Unique per workflow name. A second start with the same key returns the first workflow. */
+  idempotencyKey?: string;
+}
+
+export interface StartWorkflowResult<I = unknown> {
+  workflow: Workflow<I>;
+  /** True when the idempotency key was already used: `workflow` is the first one. */
+  duplicate: boolean;
 }
