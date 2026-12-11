@@ -1,203 +1,271 @@
-/* Tokens. A cool harbor palette: grey paper, navy ink, one signal-flag
-   yellow for the only action on the page. Contrast: ink on paper 14:1,
-   muted on paper 5.6:1, ink on signal 10:1. */
+/* The shop page. Same design system as the control room
+   (dashboard/src/styles/tokens.css): these tokens are a copy of the ones
+   this page uses, so keep the two in step. Cool paper and navy ink; one
+   signal-flag amber for the one action on the page and for a step in
+   motion; deep blue for done; red for failed or refunded.
+   Contrast: ink on surface 16.6:1, muted 5.4:1, ink on accent 9.2:1. */
 :root {
-  --paper: #eef2f3;
+  color-scheme: light;
+  --bg: #f3f5f6;
   --surface: #ffffff;
-  --ink: #14242b;
-  --muted: #4b616b;
-  --line: #c6d2d7;
-  --signal: #f2b705;
+  --surface-2: #f7f9fa;
+  --ink: #10202a;
+  --ink-2: #364b56;
+  --muted: #5a6d77;
+  --line: #dfe5e8;
+  --line-strong: #c4cfd5;
+  --accent: #f2b705;
+  --accent-hover: #ffc61f;
+  --accent-edge: #d49f00;
+  --accent-soft: #fff4d2;
+  --accent-ink: #5c4300;
   --done: #1d4f6e;
+  --done-soft: #e4eef4;
   --fail: #b3261e;
+  --fail-soft: #fcebe8;
 
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --step-1: 0.875rem;
-  --step0: 1rem;
-  --step1: 1.25rem;
-  --step3: 2.25rem;
+  --font: "Segoe UI Variable Text", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", sans-serif;
+  --font-display: "Segoe UI Variable Display", "SF Pro Display", var(--font);
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.125rem;
+  --text-2xl: 2.5rem;
 
-  --space-1: 0.25rem;
-  --space-2: 0.5rem;
-  --space-3: 1rem;
-  --space-4: 1.5rem;
-  --space-5: 2.5rem;
-  --radius: 6px;
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s5: 1.5rem;
+  --s6: 2rem;
+  --s7: 3rem;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --shadow-sm: 0 1px 2px rgb(16 32 42 / 0.06);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --fast: 160ms;
+  --medium: 240ms;
 }
 
-* { box-sizing: border-box; }
+*, *::before, *::after { box-sizing: border-box; }
 
 body {
   margin: 0;
-  background: var(--paper);
+  background: var(--bg);
   color: var(--ink);
-  font: var(--step0) / 1.5 var(--font);
-}
-
-main {
-  max-width: 40rem;
-  margin: 0 auto;
-  padding: var(--space-5) var(--space-3);
-}
-
-h1 {
-  margin: 0;
-  font-size: var(--step3);
-  line-height: 1.1;
-  letter-spacing: -0.01em;
-}
-
-h2 {
-  margin: 0 0 var(--space-3);
-  font-size: var(--step1);
-}
-
-.price {
-  margin: var(--space-1) 0 var(--space-3);
-  font-size: var(--step1);
+  font: 400 var(--text-md) / 1.5 var(--font);
   font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
 }
 
+h1, h2, p, ol { margin: 0; }
+ol { padding: 0; list-style: none; }
+svg { display: block; }
+
+:focus-visible {
+  outline: 2px solid var(--done);
+  outline-offset: 2px;
+}
+
+/* Top bar */
+.topbar {
+  display: flex;
+  align-items: center;
+  height: 3.25rem;
+  padding: 0 var(--s4);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.brand { display: flex; align-items: center; gap: var(--s2); }
+.mark { width: 1.25rem; height: 1.25rem; fill: var(--ink); }
+.brand-name { font-weight: 700; letter-spacing: -0.01em; }
+.brand-page { color: var(--muted); }
+.brand-page::before {
+  content: "";
+  display: inline-block;
+  width: 1px;
+  height: 0.9em;
+  margin: 0 var(--s2) -0.1em 0;
+  background: var(--line-strong);
+}
+
+.page {
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: var(--s6) var(--s4) var(--s7);
+  display: grid;
+  gap: var(--s6);
+  align-items: start;
+}
+
+/* The product */
+h1 {
+  font-family: var(--font-display);
+  font-size: var(--text-2xl);
+  font-weight: 650;
+  line-height: 1.05;
+  letter-spacing: -0.025em;
+}
+.price {
+  margin-top: var(--s2);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--ink-2);
+}
 .blurb {
-  margin: 0 0 var(--space-4);
-  color: var(--muted);
+  margin: var(--s4) 0 var(--s5);
+  color: var(--ink-2);
   max-width: 34rem;
 }
 
 form {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--s4);
   justify-items: start;
 }
-
 .check {
   display: flex;
-  gap: var(--space-2);
+  gap: var(--s2);
   align-items: center;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
   cursor: pointer;
 }
-
 .check input {
-  width: 1.125rem;
-  height: 1.125rem;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
   accent-color: var(--done);
 }
 
 button {
   font: inherit;
-  font-weight: 650;
+  font-size: var(--text-md);
+  font-weight: 600;
   color: var(--ink);
-  background: var(--signal);
-  border: 2px solid var(--ink);
+  background: var(--accent);
+  border: 1px solid var(--accent-edge);
   border-radius: var(--radius);
-  padding: var(--space-2) var(--space-4);
+  padding: 0 var(--s5);
   min-height: 2.75rem;
+  box-shadow: var(--shadow-sm), inset 0 1px 0 rgb(255 255 255 / 0.35);
   cursor: pointer;
+  transition: background-color var(--fast) var(--ease-out);
 }
-
-button:hover { background: #ffc61a; }
-button:disabled { opacity: 0.6; cursor: progress; }
-
-:focus-visible {
-  outline: 3px solid var(--done);
-  outline-offset: 3px;
-}
+button:hover:not(:disabled) { background: var(--accent-hover); }
+button:active:not(:disabled) { transform: translateY(1px); }
+button:disabled { color: var(--accent-ink); background: var(--accent-soft); border-color: #f3dc94; box-shadow: none; cursor: progress; }
 
 .message {
-  margin: 0;
   min-height: 1.5em;
+  font-size: var(--text-sm);
   color: var(--muted);
 }
+.message.error { color: var(--fail); font-weight: 600; }
 
-.message.error { color: var(--fail); }
-
-.orders { margin-top: var(--space-5); }
-
-.empty { color: var(--muted); }
-
-.order-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--space-3);
-}
-
-.order {
+/* Orders: one panel, rows separated by rules. */
+.panel {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
 }
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  min-height: 3rem;
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--line);
+}
+.panel-head h2 { font-size: var(--text-md); font-weight: 650; letter-spacing: -0.01em; }
+.panel-meta { font-size: var(--text-xs); color: var(--muted); }
 
+.empty {
+  padding: var(--s6) var(--s4);
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.empty[hidden] { display: none; }
+.empty-title { margin-bottom: var(--s1); font-size: var(--text-md); font-weight: 600; color: var(--ink); }
+
+.order {
+  display: grid;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4) var(--s4);
+}
+.order + .order { border-top: 1px solid var(--line); }
 .order-head {
   display: flex;
   justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-2);
+  align-items: center;
+  gap: var(--s3);
 }
+.order-id { font-size: var(--text-sm); font-weight: 600; overflow-wrap: anywhere; }
 
-.order-id { font-variant-numeric: tabular-nums; }
-
-.order-status { color: var(--muted); }
-.order-status[data-status="completed"] { color: var(--done); font-weight: 650; }
+.order-status {
+  flex: none;
+  padding: 2px var(--s2);
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px #f3dc94;
+}
+.order-status[data-status="completed"] { color: var(--done); background: var(--done-soft); box-shadow: inset 0 0 0 1px #c7dbe8; }
 .order-status[data-status="failed"],
-.order-status[data-status="compensated"],
-.order-status[data-status="compensating"] { color: var(--fail); font-weight: 650; }
+.order-status[data-status="compensating"],
+.order-status[data-status="compensated"] { color: var(--fail); background: var(--fail-soft); box-shadow: inset 0 0 0 1px #f2c4bd; }
 
-/* The step track: four segments joined into one line, because the steps
-   are a sequence. Each segment's state is in its fill and in its text. */
+/* The step track, as in the control room: separate bars with a hairline
+   gap, state in colour and in words. */
 .track {
-  list-style: none;
-  margin: 0;
-  padding: 0;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 2px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
 }
-
 .track li {
-  font-size: var(--step-1);
-  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  color: var(--ink-2);
+  font-weight: 600;
+  min-width: 0;
 }
-
 .track li::before {
   content: "";
   display: block;
-  height: 0.5rem;
-  margin-bottom: var(--space-1);
+  height: 6px;
+  margin-bottom: var(--s2);
+  border-radius: 3px;
   background: var(--line);
+  transition: background-color var(--medium) var(--ease-out);
 }
-
-.track li:first-child::before { border-radius: var(--radius) 0 0 var(--radius); }
-.track li:last-child::before { border-radius: 0 var(--radius) var(--radius) 0; }
-
-.track [data-status="done"] { color: var(--ink); }
+.step-state { display: block; font-weight: 400; color: var(--muted); }
 .track [data-status="done"]::before { background: var(--done); }
-.track [data-status="running"] { color: var(--ink); font-weight: 650; }
-.track [data-status="running"]::before { background: var(--signal); animation: pulse 1.2s ease-in-out infinite; }
-.track [data-status="failed"] { color: var(--fail); font-weight: 650; }
+.track [data-status="running"]::before,
+.track [data-status="sleeping"]::before { background: var(--accent); }
+.track [data-status="running"] .step-state { color: var(--ink); font-weight: 600; }
 .track [data-status="failed"]::before { background: var(--fail); }
-.track [data-status^="compensat"]::before {
-  background: repeating-linear-gradient(135deg, var(--fail) 0 4px, transparent 4px 8px);
-}
+.track [data-status="failed"] .step-state { color: var(--fail); font-weight: 600; }
+.track [data-status^="compensat"]::before { background: var(--fail-soft); box-shadow: inset 0 0 0 1.5px var(--fail); }
+.track [data-status^="compensat"] .step-state { color: var(--fail); }
 
-.step-state { display: block; }
-
-.note {
-  margin: var(--space-2) 0 0;
-  font-size: var(--step-1);
-  color: var(--fail);
-}
-
-@keyframes pulse {
-  50% { opacity: 0.45; }
-}
+.note { font-size: var(--text-sm); color: var(--fail); }
 
 @media (prefers-reduced-motion: reduce) {
-  .track [data-status="running"]::before { animation: none; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
-@media (min-width: 40rem) {
-  main { padding-top: 4rem; }
+@media (min-width: 48rem) {
+  .topbar { padding: 0 var(--s5); }
+  .page {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    gap: var(--s7);
+    padding: var(--s7) var(--s5);
+  }
+  .product { position: sticky; top: var(--s6); }
 }

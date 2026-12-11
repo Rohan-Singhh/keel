@@ -8,7 +8,15 @@
   <script src="/shop.js" defer></script>
 </head>
 <body>
-  <main>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6h16l-5.5 6H7.5z"/><path d="M9 12h2v5H9z"/></svg>
+      <span class="brand-name">Keel</span>
+      <span class="brand-page">Shop</span>
+    </div>
+  </header>
+
+  <main class="page">
     <section class="product" aria-labelledby="product-name">
       <h1 id="product-name">Keel mug</h1>
       <p class="price">$18.00</p>
@@ -24,9 +32,15 @@
       </form>
     </section>
 
-    <section class="orders" aria-labelledby="orders-title">
-      <h2 id="orders-title">Orders</h2>
-      <p id="empty" class="empty">No orders yet. Place one to watch it move through each step.</p>
+    <section class="panel orders" aria-labelledby="orders-title">
+      <header class="panel-head">
+        <h2 id="orders-title">Your orders</h2>
+        <span class="panel-meta">Newest first</span>
+      </header>
+      <div id="empty" class="empty">
+        <p class="empty-title">No orders yet</p>
+        <p>Place one to watch it move through its four steps.</p>
+      </div>
       <ol id="order-list" class="order-list"></ol>
     </section>
   </main>
