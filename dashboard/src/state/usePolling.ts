@@ -18,6 +18,24 @@ export interface Polled {
 
 export const POLL_MS = 1000;
 
+/**
+ * Numbers reads in the order they start and takes an answer only if no
+ * later-started read has been taken already. A slow read must not
+ * overwrite a newer one (review fix, stage 4).
+ */
+export function latestOnly() {
+  let started = 0;
+  let taken = 0;
+  return {
+    begin: () => ++started,
+    take(n: number): boolean {
+      if (n < taken) return false;
+      taken = n;
+      return true;
+    },
+  };
+}
+
 export function usePolling(keel: KeelApi, shop: ShopApi): Polled & { refresh: () => void } {
   const [polled, setPolled] = useState<Polled>({ cluster: undefined, stats: undefined, load: undefined, ready: false });
   const [tick, setTick] = useState(0);
@@ -25,10 +43,14 @@ export function usePolling(keel: KeelApi, shop: ShopApi): Polled & { refresh: ()
 
   useEffect(() => {
     const stop = new AbortController();
+    const seq = latestOnly();
     const read = async () => {
       if (document.hidden) return;
-      const [cluster, stats, load] = await Promise.allSettled([keel.cluster(stop.signal), keel.stats(stop.signal), shop.load(stop.signal)]);
-      if (stop.signal.aborted) return;
+      const mine = seq.begin();
+      // Each read gives up after a poll interval or two, so reads do not pile up.
+      const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(2 * POLL_MS)]);
+      const [cluster, stats, load] = await Promise.allSettled([keel.cluster(signal), keel.stats(signal), shop.load(signal)]);
+      if (stop.signal.aborted || !seq.take(mine)) return;
       setPolled({
         cluster: cluster.status === "fulfilled" ? cluster.value : undefined,
         stats: stats.status === "fulfilled" ? stats.value : undefined,

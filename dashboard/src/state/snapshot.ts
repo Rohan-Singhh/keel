@@ -20,7 +20,15 @@ export interface Snapshot {
  * orders say which workflows to read. If the order app is down the page
  * still works; it just starts with an empty list.
  */
-export async function loadSnapshot(keel: KeelApi, shop: ShopApi, signal: AbortSignal): Promise<Snapshot> {
+export const SNAPSHOT_TIMEOUT_MS = 5000;
+
+/**
+ * Gives up after timeoutMs (review fix, stage 4): a read that never answers
+ * would leave the page syncing forever, buffering every frame. The caller
+ * then drops the stream and starts over.
+ */
+export async function loadSnapshot(keel: KeelApi, shop: ShopApi, outer: AbortSignal, timeoutMs = SNAPSHOT_TIMEOUT_MS): Promise<Snapshot> {
+  const signal = AbortSignal.any([outer, AbortSignal.timeout(timeoutMs)]);
   const stats = await keel.stats(signal);
   const orders = await shop.orders(signal).catch(() => []);
   const reads = await Promise.allSettled(orders.map((o) => keel.workflow(o.workflowId, signal)));
