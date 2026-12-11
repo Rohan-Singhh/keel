@@ -1,0 +1,23 @@
+// Package store holds Keel's current state in memory and keeps it equal to
+// "replay of the log".
+//
+// Two types:
+//   - State is pure data plus Apply(event). No disk, no clock, no
+//     randomness: the same events in the same order always give the same
+//     state.
+//   - Store owns a wal.Log and a State. Open replays the log into the state.
+//     Commit appends an event to the log, then applies it.
+//
+// Two rules make replay correct:
+//  1. Apply decides. Whether an event has an effect (is the job known?) is
+//     decided inside Apply, from the state at that point in the log, never
+//     before the append.
+//  2. Apply in log order. Commits run concurrently and their appends can
+//     return in any order, so Commit waits until every earlier index has
+//     been applied before applying its own.
+//
+// What it must never do:
+//   - Change state for an event that is not in the log.
+//   - Put time, ids or anything random inside Apply. The caller puts them
+//     in the event before the append; Apply only copies them.
+package store
