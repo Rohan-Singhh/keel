@@ -109,6 +109,14 @@ type Workflow struct {
 	FinishedAt int64
 }
 
+// MaxPayload is the largest payload a step may receive, in bytes. Each step
+// receives the workflow input merged with every earlier result, so without
+// a cap 50 steps with 1 MiB results would build a 50 MiB payload, copied on
+// every lease and ack. A step whose result would push the next payload over
+// the cap fails (see onAcked). The queue service uses the same number for
+// job payloads and ack results.
+const MaxPayload = 1 << 20
+
 // nameKey names one workflow idempotency key. Keys are unique per name.
 type nameKey struct{ name, key string }
 
@@ -273,11 +281,20 @@ func (s *State) onAcked(j *Job, at int64, r *Result) {
 		s.compensateNext(w, at, r)
 		return
 	}
-	st.Status = StepDone
 	st.Result = bytes.Clone(j.Result)
 	st.FinishedAt = at
+	next := mergeJSON(st.Input, st.Result)
+	if len(next) > MaxPayload {
+		// The job is done (its ack is in the log), but the workflow cannot
+		// carry its result on. Failing here is decided from logged bytes
+		// only, so every replay fails at the same step.
+		msg := fmt.Sprintf("result makes the next payload %d bytes, over the %d-byte limit", len(next), MaxPayload)
+		s.failStep(w, j.Step, j.Attempt, msg, at, r)
+		return
+	}
+	st.Status = StepDone
 	w.note(HistoryEntry{At: at, Kind: "step_done", Step: j.Step, Attempt: j.Attempt})
-	s.enterStep(w, j.Step+1, mergeJSON(st.Input, st.Result), at, r)
+	s.enterStep(w, j.Step+1, next, at, r)
 }
 
 // onDead fails the step (or its undo) for good.
@@ -304,10 +321,17 @@ func (s *State) onDead(j *Job, at int64, r *Result) {
 		w.note(HistoryEntry{At: at, Kind: "workflow_failed", Step: -1})
 		return
 	}
+	s.failStep(w, j.Step, j.Attempt, j.LastError, at, r)
+}
+
+// failStep fails step i for good with the given reason and starts
+// compensation (or fails the workflow if there is nothing to undo).
+func (s *State) failStep(w *Workflow, i, attempt int, reason string, at int64, r *Result) {
+	st := &w.Steps[i]
 	st.Status = StepFailed
 	st.FinishedAt = at
-	w.note(HistoryEntry{At: at, Kind: "step_failed", Step: j.Step, Attempt: j.Attempt, Error: j.LastError})
-	w.Error = fmt.Sprintf("step %d (%s) failed: %s", j.Step, st.Name, j.LastError)
+	w.note(HistoryEntry{At: at, Kind: "step_failed", Step: i, Attempt: attempt, Error: reason})
+	w.Error = fmt.Sprintf("step %d (%s) failed: %s", i, st.Name, reason)
 	s.compensateNext(w, at, r)
 }
 
@@ -325,11 +349,18 @@ func (s *State) compensateNext(w *Workflow, at int64, r *Result) {
 		if (st.Status != StepDone && st.Status != StepFailed) || st.CompensateQueue == "" {
 			continue
 		}
+		// A done step's undo sees what the step received plus its result.
+		// A failed step's undo sees only what it received: its result, if
+		// it has one, is the one that was too large to carry on.
+		payload := bytes.Clone(st.Input)
+		if st.Status == StepDone {
+			payload = mergeJSON(st.Input, st.Result)
+		}
 		w.Status = WorkflowCompensating
 		st.Status = StepCompensating
 		st.CompensationJobID = undoJobID(w.ID, i)
 		j := s.addJob(&Job{
-			ID: st.CompensationJobID, Queue: st.CompensateQueue, Payload: mergeJSON(st.Input, st.Result),
+			ID: st.CompensationJobID, Queue: st.CompensateQueue, Payload: payload,
 			IdempotencyKey: undoKey(w.ID, i), Status: StatusPending, MaxAttempts: st.MaxAttempts,
 			AvailableAt: at, SubmittedAt: at, Workflow: w.ID, Step: i, Compensation: true,
 		})
@@ -373,7 +404,7 @@ func (w *Workflow) note(h HistoryEntry) { w.History = append(w.History, h) }
 // touched puts a copy of w, as it is now, in r.Workflows, replacing an
 // earlier copy of the same workflow.
 func (r *Result) touched(w *Workflow) {
-	c := w.clone()
+	c := w.summary()
 	for i := range r.Workflows {
 		if r.Workflows[i].ID == w.ID {
 			r.Workflows[i] = c
@@ -385,6 +416,23 @@ func (r *Result) touched(w *Workflow) {
 
 // clone copies a workflow deeply, so callers cannot change state through
 // its slices.
+// summary is a copy of w without step payloads, step results or history:
+// the part of a workflow that is small and changes on every event. It is
+// what Result.Workflows (and so the event stream) carries; the rest is
+// read with State.Workflow.
+func (w *Workflow) summary() Workflow {
+	c := *w
+	c.Input = bytes.Clone(w.Input)
+	c.Output = bytes.Clone(w.Output)
+	c.Steps = make([]Step, len(w.Steps))
+	for i, st := range w.Steps {
+		st.Input, st.Result = nil, nil
+		c.Steps[i] = st
+	}
+	c.History = nil
+	return c
+}
+
 func (w *Workflow) clone() Workflow {
 	c := *w
 	c.Input = bytes.Clone(w.Input)

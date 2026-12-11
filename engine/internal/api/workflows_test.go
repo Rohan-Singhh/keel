@@ -144,6 +144,11 @@ func TestEventStreamShowsWorkflows(t *testing.T) {
 		if c.Workflows[0].Status != "running" || c.Workflows[0].History != nil || c.Created[0].Queue != "pay" {
 			t.Fatalf("frame content: %+v", c)
 		}
+		// Step payloads stay out of frames: they can be large, and every
+		// change would repeat them. GET /v1/workflows/{id} has them.
+		if st := c.Workflows[0].Steps[0]; st.Input != nil || st.Result != nil || st.Status != "running" {
+			t.Fatalf("frame step: %+v", st)
+		}
 		return
 	}
 	t.Fatalf("no frame: %v", lines.Err())

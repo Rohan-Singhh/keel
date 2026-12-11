@@ -73,7 +73,7 @@ type Result struct {
 	Duplicate bool  // job_submitted, workflow_started: the key was already used
 
 	Workflow  Workflow   // workflow_started: the workflow (the first one, if Duplicate)
-	Workflows []Workflow // every workflow the event changed, after the change
+	Workflows []Workflow // every workflow the event changed, after the change, without step payloads, results or history (see summary)
 	Created   []Job      // jobs the event created (step and undo jobs)
 	Err       error
 }

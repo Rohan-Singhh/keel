@@ -39,7 +39,7 @@ Keel is a learning project. These limits are known and deliberate. Each says wha
 - **An undo job that dies stops compensation.** The workflow is `failed` and older steps are not undone. *Fix:* retry undo without a limit, or park the workflow for a human.
 - **Timers fire up to one tick late** (100 ms by default, `keeld -timer-tick`), plus commit time. A timer whose time passed while the node was down fires on the first tick after restart.
 - **`NextTimer` scans every timer**, and `timers_fire` scans them again. Fine for thousands. *Fix:* a heap keyed by `fire_at`.
-- **Payloads grow along the workflow.** Each step's payload carries the input plus every earlier result (shallow merge, later results win). Fine for four steps; a long workflow with big results would copy a lot.
+- **Payloads grow along the workflow, up to 1 MiB.** Each step's payload carries the input plus every earlier result (shallow merge, later results win). Apply fails a step whose result would push the next payload past 1 MiB (`store.MaxPayload`); the workflow then compensates or fails. A long workflow can therefore fail on size alone. *Fix:* steps that pick which earlier results they need. Event-stream frames carry workflows without step payloads, results or history.
 - **Workflows and their history are never deleted**, like jobs. History grows by a few entries per attempt.
 - **No workflow list endpoint.** `GET /v1/workflows/{id}` only; the order app keeps its own list of order ids.
 - **The effects file is a demo, not a ledger.** Its check-and-append is atomic within one worker process, not across processes: two processes applying the same key at the same instant could both append (the checker would count it). The e2e test runs one worker process at a time.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -108,7 +109,7 @@ func TestWorkflowAckAdvancesAndMergesPayload(t *testing.T) {
 	if got := string(r.Created[0].Payload); got != `{"chargeId":"c1","order":8}` {
 		t.Fatalf("step 1 payload %s", got)
 	}
-	w := r.Workflows[0]
+	w := mustWorkflow(t, s, "W")
 	if w.Current != 1 || w.Steps[0].Status != StepDone || string(w.Steps[0].Result) != `{"chargeId":"c1","order":8}` || w.Steps[0].FinishedAt != 21 {
 		t.Fatalf("after step 0: %+v", w)
 	}
@@ -134,6 +135,66 @@ func TestWorkflowAckAdvancesAndMergesPayload(t *testing.T) {
 		"attempt_started", "step_done", "step_started", "attempt_started", "step_done", "workflow_completed"}
 	if got := historyKinds(w); !reflect.DeepEqual(got, want) {
 		t.Fatalf("history %v\nwant    %v", got, want)
+	}
+}
+
+// Result.Workflows goes to every subscriber on every change (the event
+// stream sends it to browsers). Step payloads and results can be large and
+// the history grows with every attempt, so the copy there leaves them out;
+// the full workflow is still in state for GET /v1/workflows/{id}.
+func TestWorkflowChangesLeaveOutStepPayloadsAndHistory(t *testing.T) {
+	s := NewState()
+	s.Apply(startWF("W", 10, task("charge", "pay"), task("email", "mail")))
+	r := runStep(t, s, "pay", `{"chargeId":"c1"}`, 20)
+	if len(r.Workflows) != 1 {
+		t.Fatalf("workflows in result: %d", len(r.Workflows))
+	}
+	c := r.Workflows[0]
+	if c.Current != 1 || c.Steps[0].Status != StepDone || c.Steps[1].Status != StepRunning || string(c.Input) != `{"order":7}` {
+		t.Fatalf("summary lost the state: %+v", c)
+	}
+	for i, st := range c.Steps {
+		if st.Input != nil || st.Result != nil {
+			t.Fatalf("step %d in the change carries input %s, result %s", i, st.Input, st.Result)
+		}
+	}
+	if c.History != nil {
+		t.Fatalf("change carries %d history entries", len(c.History))
+	}
+	w := mustWorkflow(t, s, "W")
+	if string(w.Steps[0].Result) != `{"chargeId":"c1"}` || string(w.Steps[1].Input) != `{"chargeId":"c1","order":7}` || len(w.History) == 0 {
+		t.Fatalf("full workflow lost data: %+v", w)
+	}
+}
+
+// Each step receives every earlier result, so 50 steps with big results
+// could build payloads of many MiB, copied on every lease and ack. Apply
+// caps the merged payload at MaxPayload: past it, the step fails, the same
+// way on every replay.
+func TestWorkflowStepFailsWhenTheMergedPayloadIsTooLarge(t *testing.T) {
+	s := NewState()
+	charge := task("charge", "pay")
+	charge.CompensateQueue = "refund"
+	big := func(field string, n int) string { return `{"` + field + `":"` + strings.Repeat("x", n) + `"}` }
+	start := startWF("W", 0, charge, task("email", "mail"))
+	start.Payload = json.RawMessage(big("a", MaxPayload/2))
+	s.Apply(start)
+	r := runStep(t, s, "pay", big("b", MaxPayload/2+10), 10)
+	if len(r.Created) != 1 || r.Created[0].ID != "W-c0" {
+		t.Fatalf("created %+v, want only the undo job", r.Created)
+	}
+	if len(r.Created[0].Payload) > MaxPayload {
+		t.Fatalf("undo payload is %d bytes, over the limit", len(r.Created[0].Payload))
+	}
+	w := mustWorkflow(t, s, "W")
+	if w.Status != WorkflowCompensating || w.Steps[0].Status != StepCompensating || w.Steps[1].Status != StepPending {
+		t.Fatalf("workflow: %+v", w)
+	}
+	if !strings.Contains(w.Error, "step 0 (charge) failed: result makes the next payload") {
+		t.Fatalf("error %q", w.Error)
+	}
+	if j, _ := s.Job("W-s0"); j.Status != StatusDone {
+		t.Fatalf("the step's job was acked; it should stay done, got %s", j.Status)
 	}
 }
 
@@ -319,7 +380,7 @@ func TestWorkflowCompensatesTheFailedStepToo(t *testing.T) {
 	charge.CompensateQueue = "refund"
 	charge.MaxAttempts = 1
 	s.Apply(startWF("W", 0, charge, task("email", "mail")))
-	s.Apply(leaseReq("pay", 1, 100, 1))     // the worker charges, then dies
+	s.Apply(leaseReq("pay", 1, 100, 1))        // the worker charges, then dies
 	r := s.Apply(leaseReq("pay", 1, 100, 200)) // expired on its last attempt: dead
 	if len(r.Dead) != 1 || len(r.Created) != 1 {
 		t.Fatalf("dead charge: dead %d, created %d, want the refund job", len(r.Dead), len(r.Created))

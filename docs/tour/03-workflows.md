@@ -72,7 +72,7 @@ An order workflow is at step 0 (`charge`, queue `order.charge`). A worker in the
    - Step 0 becomes `done`, its result stored, history `step_done`.
    - `mergeJSON(step0.Input, result)` gives `{"amount":1800,"chargeId":"ch_o-1","item":"Keel mug","orderId":"o-1"}`.
    - `enterStep(W, 1, ...)`: step 1 is a task, so `addJob` creates `W-s1` in `order.reserve` with key `W:1`, pending, available at `at`. It goes into `Result.Created`. History `step_started`.
-   - `touched` puts a copy of `W` in `Result.Workflows`.
+   - `touched` puts a summary of `W` in `Result.Workflows`: status and step states, without step payloads, results or history, which can be large and would ride on every event-stream frame.
 6. Still under the store mutex, `publish` hands the change to subscribers: the queue service's waker and any `/v1/events` stream (which shows the ack, the workflow and the created job in one frame).
 7. `waker.follow` sees `W-s1` in `Created` and wakes `order.reserve`.
 

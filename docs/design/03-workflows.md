@@ -133,7 +133,7 @@ A timer fires up to one tick after `fire_at` (plus commit time). After a restart
 
 A step in JSON: `{"kind":"task","name":"charge","queue":"order.charge","max_attempts":5,"compensate_queue":"order.refund"}` or `{"kind":"sleep","ms":1000}`.
 
-`GET /v1/events` frames gain `workflows` (each changed workflow, without history) and `created` (jobs the event created). `GET /v1/stats` gains `workflows`: counts per status. Unknown workflow id: 404 `not_found`. Job views gain `workflow_id`, `step` and `compensation` for step jobs.
+`GET /v1/events` frames gain `workflows` (each changed workflow, without history and without step inputs and results: those can be large and would be repeated on every change; `GET /v1/workflows/{id}` has them) and `created` (jobs the event created). `GET /v1/stats` gains `workflows`: counts per status. Unknown workflow id: 404 `not_found`. Job views gain `workflow_id`, `step` and `compensation` for step jobs.
 
 ## SDK additions (`sdk-ts`)
 
@@ -204,6 +204,6 @@ Workflow `order`: `charge` (compensated by `refund`) → `reserve` → `email` �
 - **Steps run one at a time.** No parallel steps, no signals (PRD P2).
 - **Timers fire up to one tick late** (100 ms by default), and `NextTimer` scans all timers.
 - **Workflows and their history are never deleted**, like jobs.
-- **Every step's payload carries all earlier results**, so payloads grow along the workflow. Fine for four steps.
+- **Every step's payload carries all earlier results**, so payloads grow along the workflow. Apply caps the merged payload at 1 MiB (`store.MaxPayload`, the same limit as a job payload): a result that would push the next step's payload past it fails that step, and the workflow compensates or fails. (Added after the stage 3 review: without the cap, 50 steps with 1 MiB results built a 50 MiB payload, copied on every lease and ack.)
 - **The effects file is a demo, not a ledger.** Its dedupe check is atomic within a worker process, not across processes.
 - **Definitions are not versioned.** Each start carries its own steps; changing a definition affects only new workflows, which is simple and also means nothing checks that two "order" workflows have the same steps.
