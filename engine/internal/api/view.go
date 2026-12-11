@@ -15,7 +15,10 @@ type jobView struct {
 	Status         string          `json:"status"`
 	Attempt        int             `json:"attempt"`
 	MaxAttempts    int             `json:"max_attempts"`
-	AvailableAt    int64           `json:"available_at"`
+	// AttemptBase is attempt at the last requeue (0 if never requeued):
+	// attempts left = max_attempts - (attempt - attempt_base).
+	AttemptBase int   `json:"attempt_base,omitempty"`
+	AvailableAt int64 `json:"available_at"`
 	// A leased job with lease_until in the past has an expired lease. It
 	// still shows "leased": expiry is only acted on at the next lease
 	// request for its queue.
@@ -34,7 +37,7 @@ func viewJob(j store.Job) jobView {
 	}
 	return jobView{
 		ID: j.ID, Queue: j.Queue, Payload: payload, IdempotencyKey: j.IdempotencyKey,
-		Status: string(j.Status), Attempt: j.Attempt, MaxAttempts: j.MaxAttempts,
+		Status: string(j.Status), Attempt: j.Attempt, MaxAttempts: j.MaxAttempts, AttemptBase: j.AttemptBase,
 		AvailableAt: j.AvailableAt, LeaseUntil: j.LeaseUntil, Worker: j.Worker,
 		LastError: j.LastError, Result: j.Result,
 		SubmittedAt: j.SubmittedAt, CompletedAt: j.CompletedAt,

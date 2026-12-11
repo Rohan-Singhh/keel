@@ -13,6 +13,12 @@ export interface Job<P = unknown> {
   /** Leases handed out so far. Also the lease token for ack/nack/heartbeat. */
   attempt: number;
   maxAttempts: number;
+  /**
+   * `attempt` at the last requeue (0 if never requeued). Attempts left:
+   * maxAttempts - (attempt - attemptBase). Requeue raises this instead of
+   * resetting `attempt`, so a lease token is never reused.
+   */
+  attemptBase: number;
   availableAt: number;
   /**
    * While leased: when the lease runs out. A "leased" job with leaseUntil in

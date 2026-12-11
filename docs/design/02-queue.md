@@ -33,8 +33,10 @@ Scope: one node. Jobs go in through HTTP, workers lease them, report back, and f
    │                                                │ nack, attempt >= max
    │           lease expired: leasable again        │ or lease expired on the last attempt
    │           (attempt bumps on the next lease)    ▼
-   └────────────────── requeue (attempt = 0) ───── dead
+   └────────── requeue (attempt_base = attempt) ── dead
 ```
+
+"attempt < max" is shorthand for "attempts used since the last requeue (`attempt - attempt_base`) < `max_attempts`".
 
 A leased job whose `lease_until <= now` is **still stored as `leased`**. Nothing writes "expired". The next lease request on that queue treats it as available. This is the "expiry needs no event" rule: the answer depends only on the log, so replay agrees.
 
@@ -47,9 +49,11 @@ Every event carries `t` (type), `id` and `at` (Unix ms, set by the caller). Stor
 | `job_submitted` | id, queue, payload, key, max_attempts, available_at | If `key` is already used in `queue`: return that job with `Duplicate`. Else add a `pending` job |
 | `lease_requested` | id (request id), queue, worker, max, lease_ms | Pick up to `max` available jobs (order: ready time, then id), set `leased`, `attempt+1`, `lease_until = at + lease_ms`. Expired jobs already on their last attempt go `dead` instead |
 | `job_acked` | id, attempt, result | Lease check, then `done` and store `result` |
-| `job_nacked` | id, attempt, error, retry_at | Lease check, then `pending` at `retry_at`, or `dead` if `attempt >= max_attempts` |
+| `job_nacked` | id, attempt, error, retry_at | Lease check, then `pending` at `retry_at`, or `dead` if out of attempts (`attempt - attempt_base >= max_attempts`) |
 | `job_heartbeat` | id, attempt, lease_ms | Lease check, then `lease_until = at + lease_ms` (0 means the lease's original length) |
-| `job_requeued` | id | `dead` → `pending`, `attempt = 0`, available now |
+| `job_requeued` | id | `dead` → `pending`, `attempt_base = attempt` (a fresh budget of `max_attempts`; `attempt` itself never goes down), available now |
+
+**Why requeue never lowers `attempt`.** The first version reset it to 0. Then the next lease was attempt 1 again, and a worker that had hung on the *old* attempt 1 could ack the new run: the token was reused, so the fence failed. Found in the stage 2 review; fixed with `attempt_base`. `TestRequeueNeverReusesALeaseToken` is the regression test.
 
 **Lease check** (ack, nack, heartbeat): the job exists (`not found`), is `leased`, its `attempt` equals the event's `attempt`, and `lease_until > at`. Anything else is `lease lost`. One exception keeps client retries safe: acking a job that is already `done` with the same attempt returns the job unchanged instead of an error (the first ack landed, the reply was lost).
 

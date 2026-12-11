@@ -18,9 +18,9 @@ All state lives in `internal/store`, built only by `State.Apply(event)`. Rules f
 - Job fields: `id`, `queue`, `payload`, `idempotency_key` (optional), `max_attempts` (default 5), `available_at`, `status` (`pending`, `leased`, `done`, `dead`), `attempt`, `lease_until`, `worker`, `last_error`, `result`.
 - Submit with an idempotency key already seen in that queue returns the **existing** job (no new job, `duplicate: true` in the API answer).
 - Lease: `queue`, `worker`, `max` jobs, `lease_ms`. Each lease bumps `attempt`. The **lease token is `attempt`**: ack, nack and heartbeat must carry the job id and the attempt they were given; a mismatch or an expired lease is rejected with `lease lost` (409).
-- Nack: either retry at `retry_at` (computed by the service layer: exponential backoff `base·2^(attempt-1)` capped, plus jitter) or, when `attempt >= max_attempts`, status `dead` (dead-letter list).
-- Requeue from dead letter (P1): resets `attempt` to 0 and status to `pending`.
-- A lease that expires on the last attempt (`attempt >= max_attempts`) counts as a failure: the next lease request on that queue moves the job to `dead` instead of leasing it again. (Added in stage 2: without it a crashing worker could push `attempt` past `max_attempts` forever.)
+- Nack: either retry at `retry_at` (computed by the service layer: exponential backoff `base·2^(attempt-1)` capped, plus jitter) or, when the job is out of attempts (`attempt - attempt_base >= max_attempts`), status `dead` (dead-letter list).
+- Requeue from dead letter (P1): status back to `pending` with a fresh budget of `max_attempts`. `attempt` is **never lowered**: the job keeps an `attempt_base` (the attempt at the last requeue) and the attempts left are `max_attempts - (attempt - attempt_base)`. (Changed after the stage 2 review: resetting `attempt` to 0 reused lease tokens, so a stale worker holding attempt 1 could ack a later run that was also attempt 1.)
+- A lease that expires on the last attempt (out of attempts, as above) counts as a failure: the next lease request on that queue moves the job to `dead` instead of leasing it again. (Added in stage 2: without it a crashing worker could push `attempt` past `max_attempts` forever.)
 - Workers get the idempotency key in every delivery. Guarantee stated as **at-least-once delivery + idempotency = effectively-once**.
 
 ## 3. HTTP API

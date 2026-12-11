@@ -253,10 +253,10 @@ func TestRequeue(t *testing.T) {
 	s.Apply(nack("j1", 1, 0, 10))
 
 	r := s.Apply(requeue("j1", 20))
-	if r.Err != nil || r.Job.Status != StatusPending || r.Job.Attempt != 0 || r.Job.AvailableAt != 20 {
+	if r.Err != nil || r.Job.Status != StatusPending || r.Job.Attempt != 1 || r.Job.AttemptBase != 1 || r.Job.AvailableAt != 20 {
 		t.Fatalf("requeue: %+v", r)
 	}
-	if r := s.Apply(leaseReq("q", 1, 100, 20)); len(r.Jobs) != 1 || r.Jobs[0].Attempt != 1 {
+	if r := s.Apply(leaseReq("q", 1, 100, 20)); len(r.Jobs) != 1 || r.Jobs[0].Attempt != 2 {
 		t.Fatalf("lease after requeue: %+v", r)
 	}
 }
@@ -306,5 +306,34 @@ func TestQueueCountsAndDeadJobs(t *testing.T) {
 	}
 	if got := ids(s.DeadJobs("q", 1)); !reflect.DeepEqual(got, []string{"a"}) {
 		t.Fatalf("DeadJobs limit 1 = %v", got)
+	}
+}
+
+// Review fix: requeue must never reuse a lease token. Before the fix,
+// requeue reset attempt to 0, so the next lease was attempt 1 again and a
+// stale worker still holding attempt 1 could ack someone else's run.
+func TestRequeueNeverReusesALeaseToken(t *testing.T) {
+	s := NewState()
+	e := submit("j1", 0)
+	e.MaxAttempts = 1
+	s.Apply(e)
+	s.Apply(leaseReq("q", 1, 100, 0)) // worker A: attempt 1, then hangs
+	// A's lease expires on its last attempt: the next lease request buries it.
+	if r := s.Apply(leaseReq("q", 1, 100, 200)); len(r.Dead) != 1 {
+		t.Fatalf("expected j1 dead after its last lease expired: %+v", r)
+	}
+	if r := s.Apply(requeue("j1", 300)); r.Err != nil {
+		t.Fatalf("requeue: %v", r.Err)
+	}
+	r := s.Apply(leaseReq("q", 1, 1000, 300)) // worker B
+	if len(r.Jobs) != 1 || r.Jobs[0].Attempt != 2 {
+		t.Fatalf("lease after requeue must be attempt 2, got %+v", r.Jobs)
+	}
+	if r := s.Apply(ack("j1", 1, 310)); !errors.Is(r.Err, ErrLeaseLost) {
+		t.Fatalf("stale worker A acked with attempt 1: %+v", r)
+	}
+	// B has a fresh budget of max_attempts (1): its nack buries the job.
+	if r := s.Apply(nack("j1", 2, 0, 320)); r.Err != nil || r.Job.Status != StatusDead {
+		t.Fatalf("B's nack: %+v", r)
 	}
 }

@@ -85,7 +85,8 @@ describe("KeelClient", () => {
     expect(stats.queues[queue]).toEqual({ pending: 0, leased: 0, done: 0, dead: 1 });
     expect(stats.appliedIndex).toBeGreaterThan(0);
 
-    expect(await client.requeue(job.id)).toMatchObject({ status: "pending", attempt: 0 });
+    // Attempt is the lease token and never goes down; attemptBase gives the fresh budget.
+    expect(await client.requeue(job.id)).toMatchObject({ status: "pending", attempt: 1, attemptBase: 1 });
     expect(await client.requeue(job.id).catch((e: unknown) => e)).toMatchObject({ status: 409, code: "not_dead" });
   });
 });

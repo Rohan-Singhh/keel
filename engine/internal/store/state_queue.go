@@ -81,7 +81,7 @@ func (s *State) lease(e Event) Result {
 
 	r := Result{Jobs: []Job{}}
 	for _, j := range ready {
-		if j.Status == StatusLeased && j.Attempt >= j.MaxAttempts {
+		if j.Status == StatusLeased && j.outOfAttempts() {
 			j.LastError = "lease expired"
 			s.finish(j, StatusDead)
 			r.Dead = append(r.Dead, j.clone())
@@ -146,7 +146,7 @@ func (s *State) nack(e Event) Result {
 		return result(j, err)
 	}
 	j.LastError = e.Error
-	if j.Attempt >= j.MaxAttempts {
+	if j.outOfAttempts() {
 		s.finish(j, StatusDead)
 		return result(j, nil)
 	}
@@ -174,7 +174,16 @@ func (s *State) heartbeat(e Event) Result {
 	return result(j, nil)
 }
 
+// outOfAttempts reports whether the current attempt was the job's last.
+func (j *Job) outOfAttempts() bool { return j.Attempt-j.AttemptBase >= j.MaxAttempts }
+
 // requeue gives a dead job a fresh set of attempts, available now.
+//
+// Attempt is never lowered: it is the lease token, and a worker that hung
+// on an earlier attempt may still come back with it. Resetting it to 0 (as
+// stage 2 first did) let the next lease reuse attempt 1, and a stale ack
+// with attempt 1 was accepted. Raising AttemptBase gives the fresh budget
+// instead.
 func (s *State) requeue(e Event) Result {
 	j, ok := s.jobs[e.ID]
 	if !ok {
@@ -184,7 +193,7 @@ func (s *State) requeue(e Event) Result {
 		return result(j, ErrNotDead)
 	}
 	j.Status = StatusPending
-	j.Attempt = 0
+	j.AttemptBase = j.Attempt
 	j.AvailableAt = e.At
 	j.Worker = ""
 	s.openQueue(j.Queue)[j.ID] = j

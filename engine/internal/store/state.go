@@ -31,14 +31,18 @@ type Job struct {
 	Status         JobStatus
 	Attempt        int // leases handed out so far; also the current lease token
 	MaxAttempts    int
-	AvailableAt    int64 // pending: may be leased from this time on
-	LeaseUntil     int64 // leased: the lease is expired once an event's At reaches this
-	LeaseMs        int64 // leased: lease length, reused by a heartbeat that gives none
-	Worker         string
-	LastError      string
-	Result         json.RawMessage
-	SubmittedAt    int64
-	CompletedAt    int64
+	// AttemptBase is Attempt at the last requeue. The attempts left are
+	// MaxAttempts - (Attempt - AttemptBase). Requeue raises the base instead
+	// of lowering Attempt, so a lease token is never handed out twice.
+	AttemptBase int
+	AvailableAt int64 // pending: may be leased from this time on
+	LeaseUntil  int64 // leased: the lease is expired once an event's At reaches this
+	LeaseMs     int64 // leased: lease length, reused by a heartbeat that gives none
+	Worker      string
+	LastError   string
+	Result      json.RawMessage
+	SubmittedAt int64
+	CompletedAt int64
 }
 
 var (

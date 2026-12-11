@@ -10,6 +10,7 @@ export interface WireJob {
   status: JobStatus;
   attempt: number;
   max_attempts: number;
+  attempt_base?: number;
   available_at: number;
   lease_until?: number;
   worker?: string;
@@ -34,6 +35,7 @@ export function toJob<P>(w: WireJob): Job<P> {
     status: w.status,
     attempt: w.attempt,
     maxAttempts: w.max_attempts,
+    attemptBase: w.attempt_base ?? 0,
     availableAt: w.available_at,
     submittedAt: w.submitted_at,
   };

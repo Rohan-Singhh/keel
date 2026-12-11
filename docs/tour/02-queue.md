@@ -49,7 +49,7 @@ Arrows only point down. `queue` holds no job state; `api` makes no queue decisio
 
 ## Reading order
 
-1. **`store/state_queue.go` → `lease`**. Notice there is no "expired" status and no timer: a leased job is available again when `readyAt(j) <= e.At`. Notice the sort by ready time, then id: Go's map order is random, and without a total order two replays could hand out different jobs. Notice the `Attempt >= MaxAttempts` branch: a job whose last lease expired goes dead instead of looping forever.
+1. **`store/state_queue.go` → `lease`**. Notice there is no "expired" status and no timer: a leased job is available again when `readyAt(j) <= e.At`. Notice the sort by ready time, then id: Go's map order is random, and without a total order two replays could hand out different jobs. Notice the `outOfAttempts` branch: a job whose last lease expired goes dead instead of looping forever.
 2. **`store/state_queue.go` → `holder`**. Three checks, one error: the job is leased, the attempt matches, the lease has not run out at `e.At`. This is a *fencing token*: a worker that paused (GC, network) and comes back with attempt 1 after the job was re-leased as attempt 2 cannot touch it.
 3. **`ack`'s first lines.** A repeated ack of a done job with the same attempt succeeds and changes nothing. Ask yourself why that is safe (only the holder of that attempt could have acked) and why it is useful (the client can retry an ack whose reply was lost).
 4. **`queue/service.go` → `Nack`**. The service computes `retry_at` with jitter and writes it into the event; Apply decides whether there is a retry at all. Randomness outside, decisions inside.
@@ -119,7 +119,7 @@ The jitter is random. Apply must give the same answer on every replay, so the ra
 If a database goes down, a hundred jobs fail in the same second. Without jitter they all retry at the same instant, hammer the database together, and fail together again. Jitter (here up to half the delay) spreads them out.
 
 **8. What happens if a worker crashes holding the job on its last attempt?**
-The lease expires. At the next lease request on that queue, Apply sees an expired lease with `attempt >= max_attempts` and moves the job to dead with `last_error: "lease expired"`, instead of handing it out as attempt `max + 1`. If no one leases that queue again, the job stays `leased` with a past `lease_until`. That laziness is a known limit.
+The lease expires. At the next lease request on that queue, Apply sees an expired lease on the job's last attempt and moves the job to dead with `last_error: "lease expired"`, instead of handing it out as attempt `max + 1`. If no one leases that queue again, the job stays `leased` with a past `lease_until`. That laziness is a known limit.
 
 **9. Two clients submit with the same idempotency key at the same time. What happens?**
 Both events reach the log, in some order. Apply handles the first as a new job and the second as a duplicate (`duplicate: true`, same job returned). No locking is needed because Apply is the only place that decides. Also: if a submit fails with `commit_failed`, the outcome is unknown (the record may be on disk), and retrying with the same key is safe.
@@ -140,5 +140,7 @@ Two commits read the clock, then race to the log, so records are not in `at` ord
 
 1. **`keelctl requeue-dead <queue>`**: list the queue's dead jobs (`GET /v1/queues/{queue}/dead`), requeue each, print how many. About 40 lines in `cmd/keelctl/node.go`, plus a test like `TestSubmitThenStatus`. Then answer: what happens to a dead job that someone else requeues between your list and your requeue? (Look at what `requeue` returns for a job that is not dead.)
 2. **Replace the scan in `lease` with a heap.** Today `(*State).lease` and `NextReady` look at every open job in the queue. Keep a min-heap per queue keyed by (ready time, id), updated on submit, lease, nack, heartbeat and requeue. `TestApplyDeterministic` and `TestReopenEqualsLive` must stay green. Measure: submit 100,000 jobs, then time 1,000 leases before and after. Write down both numbers and one sentence on what the heap costs you (hint: heartbeats change a key in the middle of the heap).
+
+**3. Break the fence on purpose.** In `(*State).requeue`, set `j.Attempt = 0` instead of raising `AttemptBase` (this is what stage 2 first shipped). Run `go test ./internal/store`. Which test fails, and what exact sequence of events lets a stale worker ack someone else's run? Put the fix back.
 
 When you can explain "One request, end to end" from memory, and say exactly what "effectively-once" does and does not promise, stage 2 is yours.

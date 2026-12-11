@@ -161,7 +161,7 @@ func TestNackDeadListAndRequeue(t *testing.T) {
 		t.Fatalf("dead list: %d %+v", code, env)
 	}
 	code, env = call(t, ts, "POST", "/v1/jobs/"+id+"/requeue", "")
-	if code != 200 || env.Job.Status != "pending" || env.Job.Attempt != 0 {
+	if code != 200 || env.Job.Status != "pending" || env.Job.Attempt != 1 || env.Job.AttemptBase != 1 {
 		t.Fatalf("requeue: %d %+v", code, env)
 	}
 	if code, env := call(t, ts, "POST", "/v1/jobs/"+id+"/requeue", ""); code != 409 || env.Code != "not_dead" {
