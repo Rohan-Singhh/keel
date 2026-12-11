@@ -7,12 +7,18 @@
 //	                 [-shop http://127.0.0.1:3000]
 //	keellab demo     [-root .] [-fresh]
 //	keellab failover [-runs 10] [-bin bin/keeld] [-base-port 7070]
+//	keellab chaos    [-seed N] [-orders 10000] [-rate 50] [-workers 2]
+//	                 [-faults=true] [-fault-every 4s] [-json FILE]
+//	keellab bench    [-nodes 1|3] [-clients 1,8,64] [-n 20000] [-runs 3]
 //
 // start: the three nodes (n1-n3 on base-port..base-port+2) and the lab
 // server. demo: build everything, then start the nodes, the order app, the
 // order workers and the lab server, and print the URL (npm run demo).
 // failover: kill the leader again and again and print how long each
-// failover took (docs/design/05-cluster.md, "Tests").
+// failover took (docs/design/05-cluster.md, "Tests"). chaos: place orders
+// while killing and cutting nodes and killing workers, then run the
+// checker. bench: submit throughput on one node or three. (Both in
+// docs/design/06-proof.md.)
 //
 // Every child is stopped on Ctrl-C, on SIGTERM, and when the process that
 // started keellab disappears (a killed parent sends no signal on Windows).
@@ -54,7 +60,7 @@ func main() {
 	}
 }
 
-const usage = "usage: keellab start|demo|failover [flags]  (keellab <command> -h for flags)"
+const usage = "usage: keellab start|demo|failover|chaos|bench [flags]  (keellab <command> -h for flags)"
 
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
@@ -67,6 +73,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return runDemo(ctx, args[1:], out)
 	case "failover":
 		return runFailover(ctx, args[1:], out)
+	case "chaos":
+		return runChaos(ctx, args[1:], out)
 	default:
 		return fmt.Errorf("unknown command %q; %s", args[0], usage)
 	}
