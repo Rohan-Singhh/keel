@@ -1,0 +1,11 @@
+{
+  "name": "keel",
+  "private": true,
+  "description": "Keel: a learning-grade durable job queue and workflow engine. npm workspaces for the TypeScript parts.",
+  "workspaces": [
+    "sdk-ts"
+  ],
+  "scripts": {
+    "test": "npm test --workspaces"
+  }
+}
