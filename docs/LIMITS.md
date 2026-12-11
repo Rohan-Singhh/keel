@@ -46,3 +46,17 @@ Keel is a learning project. These limits are known and deliberate. Each says wha
 - **The effects file is a demo, not a ledger.** Its check-and-append is atomic within one worker process, not across processes: two processes applying the same key at the same instant could both append (the checker would count it). The e2e test runs one worker process at a time.
 - **The checker is a first version.** `POST /load/verify` checks the orders this app submitted against workflow status and the effects file. It does not yet cover node kills during load; that is stage 6's chaos run.
 - **No workflow throughput numbers yet.** Stage 6 measures them.
+
+## Stage 4: the control room
+
+- **The order list starts from the shop's 20 newest orders.** The node has no workflow list endpoint, so a workflow started by something other than the shop appears only once it changes.
+- **Lost and duplicated are only as fresh as the last Verify.** They are the checker's numbers, not live ones; the page shows a dash until Verify runs.
+- **Submitted counts every workflow on the node.** It equals orders placed only while the shop is the only thing starting workflows there (true in the demo).
+- **Counters, the node card and load status are polled** once a second, not derived from the stream.
+- **Under heavy load the feed is a sample, not a log.** It keeps 40 rows, and a tab that falls 256 changes behind gets `resync` and skips ahead (the rows and counters are re-read and stay right).
+- **One stream, one node.** Which node to stream from when there are three, and moving when it dies, is stage 5's design.
+- **Kill, Restart and Cut network are disabled** until stage 5's lab.
+- **Light theme only.** No dark theme yet.
+- **Checked by hand, not by browser tests.** Reducer, parser, clients and a smoke test against a real keeld are automated; the rendered page was checked in a browser at desktop and phone width. *Fix:* a Playwright run in stage 6.
+- **`npm run demo:one` notices a killed parent within a second**, not at once (Windows sends no signal when a parent process is killed outright). Ctrl-C in a terminal stops everything at once.
+- **No authentication**, like the rest of Keel. Anyone who can open the page can start load.

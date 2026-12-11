@@ -2,9 +2,14 @@
 
 This page grows one stage at a time. It shows what exists today.
 
-## Today (stage 3): one node, a queue, workflows, an HTTP API, a TypeScript SDK, the order demo
+## Today (stage 4): one node, a queue, workflows, an HTTP API, a TypeScript SDK, the order demo, the control room
 
 ```
+   dashboard: the control room (React, Vite dev server on 5173)
+     │  same origin; Vite proxies /v1 → keeld, /shop → order app
+     │  GET /v1/events (SSE) for changes; /v1/stats, /v1/cluster each second;
+     │  the order app's /orders and /load/* for rows, load and the checker
+     ▼
    examples/order-flow: shop page + load API + checker (app)   workers (one per queue)
    sdk-ts: KeelClient, Worker, defineWorkflow
             │  HTTP + JSON  (SSE for /v1/events)
@@ -63,9 +68,10 @@ Dependencies point down only (`workflow` uses `queue` for shared validation and 
 | A sleep survives restarts | `fire_at` is state (`internal/store/state_timer.go`); the ticker commits `timers_fire` once due |
 | A failed order is refunded | `onDead` → `compensateNext`: undo jobs for done steps and the failed step, newest first; the refund refunds only a charge that happened |
 | Same order key, one workflow | `startWorkflow` looks the key up per workflow name |
+| The control room never shows a state the node never had | the page opens the stream, then reads a snapshot, then applies only frames above the snapshot's index; frames carry state and are deduped by log index; after `resync` or a reconnect it reads a new snapshot (`dashboard/src/state/reducer.ts`, `useEventStream.ts`) |
+| Lost and duplicated on screen are real | they come only from the order app's checker, when Verify is pressed (`dashboard/src/components/Counters.tsx`) |
 | The order demo applies each effect once | handlers skip keys already in the effects file; the checker counts each effect per order, whatever its key, and requires exactly the effects the order's final status allows (`examples/order-flow/src/verify.ts`) |
 
 ## Coming next
 
-- Stage 4: the control room (`dashboard`), reading `/v1/events`, `/v1/stats` and the order app's load API.
-- Stage 5: `raft` sits between `store` and `wal`: `Commit` goes through the leader and is applied once two of three nodes hold it. Only the leader runs the timer ticker. The SDK follows the leader.
+- Stage 5: `raft` sits between `store` and `wal`: `Commit` goes through the leader and is applied once two of three nodes hold it. Only the leader runs the timer ticker. The SDK follows the leader. `keellab` runs three nodes, serves the control room and fills in its lab client (`dashboard/src/api/lab.ts`), so Kill, Restart and Cut network work.

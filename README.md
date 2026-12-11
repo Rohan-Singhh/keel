@@ -13,11 +13,11 @@ Keel is a learning project. It is not meant for production use. See [docs/LIMITS
 | 1 | Write-ahead log and crash recovery | Done |
 | 2 | Queue: leases, retries, dead letter, idempotency keys; HTTP API; TypeScript SDK | Done |
 | 3 | Workflows: declared steps, durable timers, compensation; order demo app with a checker | Done |
-| 4 | Control room | Next |
-| 5 | Three-node cluster with Raft | Planned |
+| 4 | Control room: one live page for one node | Done |
+| 5 | Three-node cluster with Raft | Next |
 | 6 | Chaos run, checker, benchmarks | Planned |
 
-Full plan: [docs/PRD.md](docs/PRD.md). Reading guides: [stage 1, the log](docs/tour/01-log-and-recovery.md), [stage 2, the queue](docs/tour/02-queue.md), [stage 3, workflows](docs/tour/03-workflows.md). What Keel does not do: [docs/LIMITS.md](docs/LIMITS.md).
+Full plan: [docs/PRD.md](docs/PRD.md). Reading guides: [stage 1, the log](docs/tour/01-log-and-recovery.md), [stage 2, the queue](docs/tour/02-queue.md), [stage 3, workflows](docs/tour/03-workflows.md), [stage 4, the control room](docs/tour/04-control-room.md). What Keel does not do: [docs/LIMITS.md](docs/LIMITS.md).
 
 Delivery is **at-least-once**. A job can run twice if a worker dies after doing the work but before acking it. Every delivery carries an idempotency key; a handler that uses it makes the effect happen once (at-least-once + idempotency = effectively-once).
 
@@ -27,7 +27,7 @@ Needs Go 1.27 or newer.
 
 ```sh
 cd engine
-go test ./...                                   # 114 tests, includes the crash test
+go test ./...                                   # 120 tests, includes the crash test
 go run ./cmd/keeld -data ../data/node1          # prints: keeld listening on http://127.0.0.1:7070
 ```
 
@@ -96,7 +96,7 @@ Workers need nothing new: a step's job is a job, and its `idempotencyKey` is `<w
 
 ## Run the order demo
 
-`examples/order-flow` is a small shop: one **Place order** button, and each order runs charge â†’ reserve stock â†’ email â†’ book courier as a Keel workflow (the charge is refunded if reserving fails). Workers record every side effect in an append-only effects file keyed by idempotency key; a checker compares orders, workflows and effects.
+`examples/order-flow` is a small shop: one **Place order** button, and each order runs charge, reserve stock, email, book courier as a Keel workflow (the charge is refunded if reserving fails). Workers record every side effect in an append-only effects file keyed by idempotency key; a checker compares orders, workflows and effects.
 
 ```sh
 npm install
@@ -106,7 +106,7 @@ npm run app -w @keel/order-flow                       # terminal 2: http://127.0
 npm run workers -w @keel/order-flow                   # terminal 3
 ```
 
-Open http://127.0.0.1:3000 and place orders (tick "Simulate out of stock" to see a refund). Kill the workers (Ctrl-C) mid-order and start them again: orders carry on from their current step. The load API, which the stage 4 dashboard will call:
+Open http://127.0.0.1:3000 and place orders (tick "Simulate out of stock" to see a refund). Kill the workers (Ctrl-C) mid-order and start them again: orders carry on from their current step. The load API, which the control room calls:
 
 ```sh
 curl -X POST localhost:3000/load/start -d '{"total":200,"perSecond":20}'
@@ -116,7 +116,38 @@ curl -X POST localhost:3000/load/verify -d '{"waitMs":30000}'
 # {"submitted":200,"completed":200,"compensated":0,"lost":0,"duplicated":0,...}
 ```
 
-Settings are environment variables: `KEEL_URL` (default `http://127.0.0.1:7070`), `PORT` (3000), `DATA_DIR` (`data/order-flow` inside `examples/order-flow` when started with `npm run`; holds `orders.jsonl` and `effects.jsonl`), and for the workers `WORK_MS` (200), `CONCURRENCY` (8), `LEASE_MS` (5000). `npm test -w @keel/order-flow` runs 8 tests, including an end-to-end run that kills and restarts the worker process mid-load and requires lost 0, duplicated 0.
+Settings are environment variables: `KEEL_URL` (default `http://127.0.0.1:7070`), `PORT` (3000), `DATA_DIR` (`data/order-flow` inside `examples/order-flow` when started with `npm run`; holds `orders.jsonl` and `effects.jsonl`), and for the workers `WORK_MS` (200), `CONCURRENCY` (8), `LEASE_MS` (5000). `npm test -w @keel/order-flow` runs 19 tests, including an end-to-end run that kills and restarts the worker process mid-load and requires lost 0, duplicated 0.
+
+## Run the control room
+
+One command builds and starts everything for one node:
+
+```sh
+npm install
+npm run demo:one        # needs Go and Node 24; Ctrl-C stops all four programs
+```
+
+| Program | Address |
+|---|---|
+| keeld | http://127.0.0.1:7070 (data in `data/demo-one/`) |
+| order app: shop page and load API | http://127.0.0.1:3000 |
+| order workers | no port |
+| control room (Vite dev server) | http://127.0.0.1:5173 |
+
+Ports move with `KEEL_PORT`, `SHOP_PORT` and `DASHBOARD_PORT`. To run the page on its own against a node you started yourself: `npm run dev -w @keel/dashboard`, with `KEEL_URL` and `SHOP_URL` if they are not on the default ports.
+
+What you see at http://127.0.0.1:5173, top to bottom:
+
+- **A status line**: a blue dot and "Healthy", with "One node; n1 is the leader of term 0." If keeld is down it turns red and reads "Node unreachable". A small pill at the top right says whether the live event stream is up ("Live", "Catching up", "Reconnecting").
+- **Load controls**: an orders-per-second picker (2, 10 or 50), the amber **Start load** button, **Stop load** and **Verify**, and a line saying what the load generator is doing ("Placing 2 orders a second. 132 orders so far.").
+- **Four counters**: Submitted and Completed, live from the node; Lost and Duplicated, which show a dash until you press Verify and then the checker's answer, with the time it ran and how many orders it checked.
+- **Orders**: the ten newest, each a row of four bars (charge, reserve, email, courier) with the step's state under each. A running step is amber, a done step blue, a failed one red, an undone one a hollow red outline. A retry shows as "try 2". Click an order and its full history opens beside the list: every attempt, which worker ran it, every failure and undo, with times.
+- **Node**: the node's id and Leader badge, its term, commit index and applied index, which climb as you watch. Kill, Restart and Cut network are drawn dashed and disabled, with "Needs the 3-node lab (stage 5)".
+- **Events**: every change the node applies, newest first, in words ("charge done, o-mxjh…", "reserve failed (out of stock), will retry"), each with its time and log index.
+
+A demo run: pick 2 a second and press Start load to watch single orders walk through their steps; switch to 50 to load the node; place an order with "Simulate out of stock" in the shop to watch a refund (the order's charge bar turns to a red outline); press Stop load, then Verify, and Lost and Duplicated read 0. The shop page at port 3000 uses the same design.
+
+`npm test -w @keel/dashboard` runs 28 tests: the SSE parser, the HTTP and lab clients, the reducer, the feed wording, the cluster status, and a smoke test against a real keeld. How the page works: [docs/design/04-control-room.md](docs/design/04-control-room.md) and [the tour](docs/tour/04-control-room.md).
 
 ## Measured so far (stage 1: the log)
 
