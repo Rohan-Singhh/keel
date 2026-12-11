@@ -5,7 +5,7 @@ Keel is a learning project. These limits are known and deliberate. Each says wha
 ## Stage 1: log and recovery
 
 - **Process kill is not power loss.** The crash test kills the process. Data already handed to the operating system survives that even without a sync, so the test cannot prove the sync path. The sync path is covered by code review and the torn-tail tests, not by pulling the plug. *Fix:* run the crash test inside a VM and cut its power.
-- **Damage in the middle of the last segment looks like a torn tail.** Recovery cuts the file at the first bad record, so records after a damaged one are dropped instead of reported. A single node cannot tell "crash mid-write" from "disk flipped a bit". *Fix:* stage 5 replication, where a follower can supply the missing records.
+- **Damage in the middle of the last segment looks like a torn tail.** Recovery cuts the file at the first bad record, so records after a damaged one are dropped instead of reported. A single node cannot tell "crash mid-write" from "disk flipped a bit". On a cluster this matters more: a torn write cuts only entries that were never synced, so never acknowledged, but damage can cut entries the node had already acknowledged to the leader. Raft assumes a node never forgets what it acknowledged; a node that did could help elect a leader that lacks a committed entry. *Fix:* a record format that tells damage from a torn write, and a node that found damage refusing to vote until a leader has caught it up.
 - **No snapshots.** Restart replays the whole log, so restart time grows with log size and old segments are never deleted. *Fix:* snapshots (planned, P1).
 - **New segment files are not made durable in their directory on Windows.** On Linux and macOS the directory is synced after a segment is created; Windows offers no way to do this.
 - **One process per data directory, not enforced.** Two processes opening the same directory will corrupt it. *Fix:* a lock file.
@@ -25,8 +25,7 @@ Keel is a learning project. These limits are known and deliberate. Each says wha
 - **No attempt history.** A job keeps its current attempt and last error only. Earlier attempts are in the log (`keelctl log dump`), not in the API.
 - **`at` is not monotonic across the log.** Each commit reads the clock before racing to the log. Safe, because Apply compares times only within one event, but log order is not time order.
 - **A lease request cut off mid-flight can lease jobs nobody sees.** If the client disconnects (or `worker.stop()` aborts the long poll) after the node committed the lease, those jobs wait for their lease to expire.
-- **The SDK does not retry.** A network error or `commit_failed` is thrown to the caller. A lost ack reply can be retried by hand (acking a done job with the same attempt succeeds), but the SDK does not do it. *Fix:* stage 5's retry and leader following.
-- **The SDK uses only the first URL** in `urls`. Leader following is stage 5.
+- **The SDK does not retry a keyless submit or a lease after an unknown outcome** (stage 5 added retries for everything else). The caller gets the error and must decide.
 - **Nack messages are cut to 4 KiB.**
 - **No authentication or TLS.** Anyone who can reach the port can submit, ack or requeue. `keeld` listens on `127.0.0.1` by default for that reason.
 - **No HTTP throughput numbers yet.** Stage 6 measures them.
@@ -54,9 +53,23 @@ Keel is a learning project. These limits are known and deliberate. Each says wha
 - **Submitted counts every workflow on the node.** It equals orders placed only while the shop is the only thing starting workflows there (true in the demo).
 - **Counters, the node card and load status are polled** once a second, not derived from the stream.
 - **Under heavy load the feed is a sample, not a log.** It keeps 40 rows, and a tab that falls 256 changes behind gets `resync` and skips ahead (the rows and counters are re-read and stay right).
-- **One stream, one node.** Which node to stream from when there are three, and moving when it dies, is stage 5's design.
-- **Kill, Restart and Cut network are disabled** until stage 5's lab.
+- **Kill, Restart and Cut network work only in the lab** (`npm run demo`); against one keeld they are disabled.
 - **Light theme only.** No dark theme yet.
 - **Checked by hand, not by browser tests.** Reducer, parser, clients and a smoke test against a real keeld are automated; the rendered page was checked in a browser at desktop and phone width. *Fix:* a Playwright run in stage 6.
 - **`npm run demo:one` notices a killed parent within a second**, not at once (Windows sends no signal when a parent process is killed outright). Ctrl-C in a terminal stops everything at once.
 - **No authentication**, like the rest of Keel. Anyone who can open the page can start load.
+
+## Stage 5: the cluster
+
+- **No snapshots or log compaction** (Raft §7). The log grows forever; a restarted node replays all of it, and a follower far behind catches up entry by entry. Restart time and disk use grow with history.
+- **No membership changes** (§6). The peer list is a flag; adding or replacing a node means restarting every node with a new list, by hand.
+- **Reads can be stale for a moment** (§8, no read index or leader lease). The leader answers reads from its applied state without checking it is still leader. A deposed leader that does not know it yet (at most about one election timeout, thanks to check quorum) can serve a stale read. Writes are not affected: it cannot commit.
+- **No pre-vote.** A node cut off from the others keeps starting elections and raising its term; when it comes back, its term makes the leader step down, and the cluster holds one extra election (visible in the lab as "stepped down, then won").
+- **A write whose leader dies has an unknown outcome.** The client gets a network error or `commit_failed`. It is applied once only if the client retries with the same idempotency key; a keyless submit retried by hand can create two jobs.
+- **Failover numbers are from one laptop.** 30 runs of `keellab failover` on Windows with fsync on: a new leader acknowledged a write 0.48 to 1.14 s after the old one was killed, median about 0.65 s. Another machine, or a slower disk, gives other numbers.
+- **Killing a process is not losing a machine.** Every test kills processes on one computer; nothing cuts power or loses a disk, and all three nodes share one disk, so they are not independent failures.
+- **No race detector run.** `go test -race` needs cgo, which the dev machine lacks. The Raft node is single-threaded and covered by deterministic simulation (400 random schedules); the host's lock discipline is written in `internal/raft/doc.go` and checked by review, not by a tool.
+- **Messages between nodes are JSON over HTTP, one entry batch at a time**, with no flow control beyond a 64-message queue per peer (a full queue drops, and Raft resends). Fine for three nodes on one machine; not tuned.
+- **The lab is local only.** keellab runs all three nodes on 127.0.0.1. There is no authentication on `/lab/*` or `/raft/*`: anyone who can reach a node can cut it off or send it Raft messages. `/lab/*` exists only with `keeld -lab`.
+- **The control room's counters pause while there is no leader.** Stats and the event stream go through keellab to the leader; during an election they get `503 no_leader` and retry (the browser console logs each 503). The node cards keep updating, from keellab's own polling.
+- **`/v1/cluster` is one node's view.** A cut-off node shows both others as unreachable. keellab's `/lab/cluster` combines all three views with the process state, so the cards are closer to the truth.

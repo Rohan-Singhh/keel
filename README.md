@@ -14,10 +14,10 @@ Keel is a learning project. It is not meant for production use. See [docs/LIMITS
 | 2 | Queue: leases, retries, dead letter, idempotency keys; HTTP API; TypeScript SDK | Done |
 | 3 | Workflows: declared steps, durable timers, compensation; order demo app with a checker | Done |
 | 4 | Control room: one live page for one node | Done |
-| 5 | Three-node cluster with Raft | Next |
-| 6 | Chaos run, checker, benchmarks | Planned |
+| 5 | Three-node cluster with our own Raft; a lab to kill, cut and heal nodes; the SDK follows the leader | Done |
+| 6 | Chaos run, checker, benchmarks | Next |
 
-Full plan: [docs/PRD.md](docs/PRD.md). Reading guides: [stage 1, the log](docs/tour/01-log-and-recovery.md), [stage 2, the queue](docs/tour/02-queue.md), [stage 3, workflows](docs/tour/03-workflows.md), [stage 4, the control room](docs/tour/04-control-room.md). What Keel does not do: [docs/LIMITS.md](docs/LIMITS.md).
+Full plan: [docs/PRD.md](docs/PRD.md). Reading guides: [stage 1, the log](docs/tour/01-log-and-recovery.md), [stage 2, the queue](docs/tour/02-queue.md), [stage 3, workflows](docs/tour/03-workflows.md), [stage 4, the control room](docs/tour/04-control-room.md), [stage 5, the cluster](docs/tour/05-cluster.md). What Keel does not do: [docs/LIMITS.md](docs/LIMITS.md).
 
 Delivery is **at-least-once**. A job can run twice if a worker dies after doing the work but before acking it. Every delivery carries an idempotency key; a handler that uses it makes the effect happen once (at-least-once + idempotency = effectively-once).
 
@@ -27,7 +27,7 @@ Needs Go 1.27 or newer.
 
 ```sh
 cd engine
-go test ./...                                   # 120 tests, includes the crash test
+go test ./...                                   # 198 tests, includes the crash test and the Raft simulation
 go run ./cmd/keeld -data ../data/node1          # prints: keeld listening on http://127.0.0.1:7070
 ```
 
@@ -44,7 +44,7 @@ go run ./cmd/keelctl log dump ../data/node1     # the log itself, one JSON event
 
 The HTTP API (PRD 5.5) is described in [docs/design/02-queue.md](docs/design/02-queue.md): `POST /v1/jobs`, `GET /v1/jobs/{id}`, `POST /v1/queues/{queue}/lease` (long poll with `wait_ms`), `POST /v1/jobs/{id}/ack|nack|heartbeat|requeue`, `GET /v1/queues/{queue}/dead`, `GET /v1/stats`, `GET /v1/events`, `GET /v1/cluster`. Workflows ([docs/design/03-workflows.md](docs/design/03-workflows.md)): `POST /v1/workflows`, `GET /v1/workflows/{id}`. Errors are `{"error": "...", "code": "..."}`.
 
-`keeld` flags: `-addr` (default `127.0.0.1:7070`; port `0` picks a free one), `-data`, `-id`, `-retry-base` (1s), `-retry-cap` (5m), `-timer-tick` (100ms: how late a sleep may fire), `-nosync` (tests only, not durable).
+`keeld` flags: `-addr` (default `127.0.0.1:7070`; port `0` picks a free one), `-data`, `-id`, `-retry-base` (1s), `-retry-cap` (5m), `-timer-tick` (100ms: how late a sleep may fire), `-nosync` (tests only, not durable). Cluster flags: `-peers n1=http://127.0.0.1:7070,n2=...,n3=...` (every node, this one included; an odd number, at least 3; empty runs a single node), `-raft-tick` (50ms), `-election-ticks` (10: each election timeout is drawn from 10 to 20 ticks, so 500 to 1000 ms), `-lab` (serve the chaos endpoints under `/lab/`), `-block` (with `-lab`: start already cut off from these peers), `-parent-pid` (exit when that process exits).
 
 ## Use the TypeScript SDK
 
@@ -52,13 +52,15 @@ Needs Node 24. The SDK lives in `sdk-ts/` as an npm workspace (`@keel/sdk`); it 
 
 ```sh
 npm install
-npm test -w sdk-ts        # builds keeld with go build, runs it on a free port, 24 tests
+npm test -w sdk-ts        # builds keeld with go build, runs it on free ports, 36 tests
 ```
 
 ```ts
 import { KeelClient, Worker } from "@keel/sdk";
 
-const client = new KeelClient({ urls: ["http://127.0.0.1:7070"] });
+// Give every node of a cluster: the client follows the leader (421), moves on when there is none (503)
+// or a node is down, and retries for up to retryForMs (10 s).
+const client = new KeelClient({ urls: ["http://127.0.0.1:7070", "http://127.0.0.1:7071", "http://127.0.0.1:7072"] });
 
 // A second submit with the same key returns the first job instead of a new one.
 await client.submit("charge", { orderId: 42, amount: 4999 }, { idempotencyKey: "order-42", maxAttempts: 5 });
@@ -116,7 +118,7 @@ curl -X POST localhost:3000/load/verify -d '{"waitMs":30000}'
 # {"submitted":200,"completed":200,"compensated":0,"lost":0,"duplicated":0,...}
 ```
 
-Settings are environment variables: `KEEL_URL` (default `http://127.0.0.1:7070`), `PORT` (3000), `DATA_DIR` (`data/order-flow` inside `examples/order-flow` when started with `npm run`; holds `orders.jsonl` and `effects.jsonl`), and for the workers `WORK_MS` (200), `CONCURRENCY` (8), `LEASE_MS` (5000). `npm test -w @keel/order-flow` runs 19 tests, including an end-to-end run that kills and restarts the worker process mid-load and requires lost 0, duplicated 0.
+Settings are environment variables: `KEEL_URLS` (comma separated, every node of a cluster) or `KEEL_URL` (default `http://127.0.0.1:7070`), `PORT` (3000), `DATA_DIR` (`data/order-flow` inside `examples/order-flow` when started with `npm run`; holds `orders.jsonl` and `effects.jsonl`), and for the workers `WORK_MS` (200), `CONCURRENCY` (8), `LEASE_MS` (5000). `npm test -w @keel/order-flow` runs 25 tests, including an end-to-end run that kills and restarts the worker process mid-load and requires lost 0, duplicated 0.
 
 ## Run the control room
 
@@ -142,12 +144,38 @@ What you see at http://127.0.0.1:5173, top to bottom:
 - **Load controls**: an orders-per-second picker (2, 10 or 50), the amber **Start load** button, **Stop load** and **Verify**, and a line saying what the load generator is doing ("Placing 2 orders a second. 132 orders so far.").
 - **Four counters**: Submitted and Completed, live from the node; Lost and Duplicated, which show a dash until you press Verify and then the checker's answer, with the time it ran and how many orders it checked.
 - **Orders**: the ten newest, each a row of four bars (charge, reserve, email, courier) with the step's state under each. A running step is amber, a done step blue, a failed one red, an undone one a hollow red outline. A retry shows as "try 2". Click an order and its full history opens beside the list: every attempt, which worker ran it, every failure and undo, with times.
-- **Node**: the node's id and Leader badge, its term, commit index and applied index, which climb as you watch. Kill, Restart and Cut network are drawn dashed and disabled, with "Needs the 3-node lab (stage 5)".
+- **Node**: the node's id and Leader badge, its term, commit index and applied index, which climb as you watch. Kill, Restart and Cut network are disabled here, with "Start the 3-node lab to use these: npm run demo."
 - **Events**: every change the node applies, newest first, in words ("charge done, o-mxjh…", "reserve failed (out of stock), will retry"), each with its time and log index.
 
 A demo run: pick 2 a second and press Start load to watch single orders walk through their steps; switch to 50 to load the node; place an order with "Simulate out of stock" in the shop to watch a refund (the order's charge bar turns to a red outline); press Stop load, then Verify, and Lost and Duplicated read 0. The shop page at port 3000 uses the same design.
 
-`npm test -w @keel/dashboard` runs 28 tests: the SSE parser, the HTTP and lab clients, the reducer, the feed wording, the cluster status, and a smoke test against a real keeld. How the page works: [docs/design/04-control-room.md](docs/design/04-control-room.md) and [the tour](docs/tour/04-control-room.md).
+`npm test -w @keel/dashboard` runs 59 tests: the SSE parser, the HTTP and lab clients, the reducer, the feed wording, the cluster and lab status, the leader story, and a smoke test against a real keeld. How the page works: [docs/design/04-control-room.md](docs/design/04-control-room.md) and [the tour](docs/tour/04-control-room.md).
+
+## Run the three-node lab
+
+```sh
+npm install
+npm run demo            # needs Go and Node 24; Ctrl-C stops everything
+```
+
+`npm run demo` builds `keellab` and runs `keellab demo`: it builds keeld, the SDK, the order app and the control room, starts three keeld nodes (n1, n2, n3 on ports 7070 to 7072, data in `data/lab/`), waits for a leader, starts the order app and workers with all three URLs, and serves the control room at http://127.0.0.1:5173. `keellab demo -fresh` starts from empty data. Every child process exits when keellab does, even if keellab is killed outright.
+
+The page is the stage 4 control room in lab mode. The **Nodes** panel shows three cards with each node's role (Leader, Follower, Candidate, Down, Cut off, Unreachable, Starting), term, committed and applied index, and four working buttons: **Kill** (a hard process kill), **Restart** (same data), **Cut network** (drops all traffic to and from the node) and **Heal**. The status line reads Healthy, Electing, No majority or Lab unreachable, and tells the last change of leader in one sentence with the measured time, for example "n2 went down. n1 won term 2 after 0.7 s without a leader." An amber rail slides from the old leader's card to the new one.
+
+A demo run: Start load at 2 a second, then Kill the leader. Its card turns red, a follower asks for votes, a new leader is serving within about a second, and the orders keep moving (the workers follow the new leader). Restart the old leader and watch it catch up. Kill a second node: "No majority", and writes are refused until a node comes back. Cut a node's network instead of killing it: it keeps raising its term while alone, and when healed it makes the leader step down once (Keel has no pre-vote). Press Verify at the end: lost 0, duplicated 0.
+
+Measure failover yourself:
+
+```sh
+bin/keellab failover -runs 10    # after one npm run demo has built bin/; kills the leader 10 times and prints
+                                 # the time until a new leader acknowledges a write (stop the demo first: same ports)
+```
+
+| Measured (one Windows laptop, fsync on, keeld defaults) | 30 runs |
+|---|---|
+| Leader killed until a new leader acknowledged a write | 0.48 to 1.14 s, median about 0.65 s |
+
+Most of it is the election timeout (500 to 1000 ms). How it works: [docs/design/05-cluster.md](docs/design/05-cluster.md) and [the tour](docs/tour/05-cluster.md).
 
 ## Measured so far (stage 1: the log)
 

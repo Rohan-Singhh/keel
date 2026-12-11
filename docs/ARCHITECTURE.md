@@ -2,51 +2,45 @@
 
 This page grows one stage at a time. It shows what exists today.
 
-## Today (stage 4): one node, a queue, workflows, an HTTP API, a TypeScript SDK, the order demo, the control room
+## Today (stage 5): three nodes with Raft, a queue, workflows, an HTTP API, a TypeScript SDK, the order demo, the control room and the lab
 
 ```
-   dashboard: the control room (React, Vite dev server on 5173)
-     │  same origin; Vite proxies /v1 → keeld, /shop → order app
-     │  GET /v1/events (SSE) for changes; /v1/stats, /v1/cluster each second;
-     │  the order app's /orders and /load/* for rows, load and the checker
-     ▼
-   examples/order-flow: shop page + load API + checker (app)   workers (one per queue)
-   sdk-ts: KeelClient, Worker, defineWorkflow
+   keellab (one process, port 5173)
+     ├─ supervises keeld n1, n2, n3 (7070-7072), the order app (3000) and its workers
+     ├─ GET /lab/cluster: polls every node's /raft/status each 250 ms; health and the leader story
+     ├─ POST /lab/nodes/{id}/kill|restart|cut|heal  (cut: /lab/partition on every node; restart cut: keeld -block)
+     ├─ /v1/* proxied to the serving leader (503 no_leader when there is none); /shop/* to the order app
+     └─ serves dashboard/dist: the control room, with three node cards in lab mode
+   examples/order-flow (app + workers) and sdk-ts: KeelClient({urls: [n1, n2, n3]}) follows the leader
             │  HTTP + JSON  (SSE for /v1/events)
             ▼
- ┌────────────────────────────┐
- │ api        cmd/keeld       │   routes, JSON errors with codes,
- │                            │   long-poll and event-stream plumbing
- └──────┬──────────────┬──────┘
-        │ Start, Get   │ Submit, Lease, Ack, Nack, Heartbeat, Requeue
+ ┌──────────────────────────────────────┐
+ │ api        cmd/keeld                 │  leaderOnly: a follower answers 421 + leader URL,
+ │                                      │  no serving leader: 503. /v1/cluster, /v1/stats,
+ │                                      │  /v1/events are served by every node
+ └──────┬──────────────┬────────────────┘
         ▼              ▼
- ┌─────────────┐ ┌────────────────┐
- │ workflow    │ │ queue          │   service layers: validate; add time,
- │ + ticker    │ │ + long poll    │   ids, retry jitter; build event →
- └──────┬──────┘ └───────┬────────┘   store.Commit. No job or workflow state
-        │ timers_fire    │
-        ▼                ▼                      ▲ Subscribe: applied changes
- ┌────────────────────────────┐                 │ (wake long polls, SSE)
- │ store                      │─────────────────┘
- │  State.Apply(event)        │   pure: no disk, no clock, no randomness
- │  queue rules: picks jobs,  │   applied strictly in log order
- │  checks lease tokens       │
- │  workflow rules: ack of a  │
- │  step creates the next     │
- │  step's job; timers in     │
- │  state; undo newest first  │
- └─────────────┬──────────────┘
-               │  wal.Append(bytes)       wal.Replay(fn) on startup
+   workflow (+ ticker, leader only)   queue (+ long poll)       service layers, unchanged
+        │                │
+        ▼                ▼
+ ┌────────────────────────────┐   Commit: encode → Replicator.Propose ─┐
+ │ store                      │                                         │
+ │  State.Apply(event)        │◀── ApplyEntry(index, bytes): committed  │
+ │  (unchanged rules)         │    entries, in log order, every node    │
+ └────────────────────────────┘                                         ▼
+ ┌──────────────────────────────────────────────────────────────────────────┐
+ │ raft.Host: mutex, ticker (50 ms), proposal batcher, apply loop, futures  │
+ │   raft.Node: elections, replication, commit rule; no clock, no I/O       │
+ │   HTTPTransport: POST /raft/message one way to peers (chaos: blocked)    │
+ │   WALStorage: entries in a wal (term + bytes); state.json: term and vote │
+ └─────────────┬────────────────────────────────────────────────────────────┘
                ▼
- ┌────────────────────────────┐
- │ wal                        │   one writer goroutine
- │  batches → write → sync    │   one sync per batch (group commit)
- └─────────────┬──────────────┘
-               ▼
-   data/node1/wal/00000000000000000001.wal ...
+   data/lab/n1/raft/wal/... and data/lab/n1/raft/state.json
 ```
 
-Dependencies point down only (`workflow` uses `queue` for shared validation and error values). `api` never decides what happens to a job or workflow; `queue` and `workflow` never hold state; `store` never reads a clock.
+Without `-peers`, `keeld` runs the stage 1 to 4 path: `store.Commit` appends to its own wal and applies; no `raft` package is involved.
+
+Dependencies point down only (`workflow` uses `queue` for shared validation and error values; `store` sees the cluster only through its `Replicator` interface, and `raft` knows nothing about jobs). `api` never decides what happens to a job or workflow; `queue` and `workflow` never hold state; `store` never reads a clock.
 
 ## Where each guarantee comes from
 
@@ -71,7 +65,14 @@ Dependencies point down only (`workflow` uses `queue` for shared validation and 
 | The control room never shows a state the node never had | the page opens the stream, then reads a snapshot, then applies only frames above the snapshot's index; frames carry state and are deduped by log index; after `resync` or a reconnect it reads a new snapshot (`dashboard/src/state/reducer.ts`, `useEventStream.ts`) |
 | Lost and duplicated on screen are real | they come only from the order app's checker, when Verify is pressed (`dashboard/src/components/Counters.tsx`) |
 | The order demo applies each effect once | handlers skip keys already in the effects file; the checker counts each effect per order, whatever its key, and requires exactly the effects the order's final status allows (`examples/order-flow/src/verify.ts`) |
+| An acknowledged write survives losing any one node | the leader answers only after the entry is on a majority's disk and applied (`raft.(*Node).maybeCommit`, `(*Host).applyBatch`) |
+| A new leader holds every acknowledged write | a vote goes only to a candidate whose log is at least as up to date, and the vote is on disk before it is sent (`raft.(*Node).handleVote`) |
+| Every node applies the same entries in the same order | the follower's consistency check and truncation at the first real conflict (`raft.(*Node).handleAppend`); only current-term entries commit by counting (`maybeCommit`) |
+| A leader never serves state behind what was acknowledged | it serves only after applying its own term's no-op (`raft.(*Cluster).Route`, `HostStatus.Serving`) |
+| A cut-off leader stops acting as leader | check quorum: no majority heard for an election timeout, step down (`raft.(*Node).tickLeader`) |
+| A write with an unknown outcome is not reported as failed | `ErrLeadershipLost` and `ErrTimeout` become `500 commit_failed`; the SDK repeats only safe requests, submits only with a key (`sdk-ts/src/client.ts`) |
+| Clients find the leader | `421 not_leader` with its URL, `503 no_leader` during elections; the SDK follows and backs off |
 
 ## Coming next
 
-- Stage 5: `raft` sits between `store` and `wal`: `Commit` goes through the leader and is applied once two of three nodes hold it. Only the leader runs the timer ticker. The SDK follows the leader. `keellab` runs three nodes, serves the control room and fills in its lab client (`dashboard/src/api/lab.ts`), so Kill, Restart and Cut network work.
+- Stage 6: a chaos run that kills and cuts nodes under load while the checker counts lost and duplicated orders, and benchmarks on one node and on three.

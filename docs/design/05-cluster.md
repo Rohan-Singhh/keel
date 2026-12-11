@@ -179,6 +179,7 @@ The client is answered once a majority holds the entry durably and the leader ha
 A proposal is waiting for commit when the leader is deposed (a higher term arrives, check quorum fires, or the process dies). The entry may already be on a majority (then the next leader will commit it), or only on the old leader (then it will be overwritten). The old leader **cannot know which**. So:
 
 - When the host sees its node stop being leader of the term a future belongs to, it fails every pending future with `ErrLeadershipLost`. If the entry at that index is later applied with a different term, its future (if still waiting) fails the same way. A wait longer than `CommitTimeout` (5 s) fails with `ErrTimeout`.
+- `ErrNotLeader` from `Propose` itself (the node stopped being leader between the routing check and the append) means nothing was appended, so it is answered like any refusal: `421 not_leader` or `503 no_leader`. (Added while building: it is the one error with a known outcome, so it must not be reported as unknown.)
 - The service layer maps all three to the stage 1 answer `500 commit_failed`: **"the outcome is unknown"**. Not "it failed". The client retries **with the same idempotency key**: if the first attempt was committed, the node returns the first job (`duplicate: true`); if not, the retry creates it. The SDK does this retry by itself only for requests that are safe to repeat (see the SDK section).
 
 ### Writes and reads: who answers
@@ -210,7 +211,7 @@ The queue's long-poll waker runs on every node but only matters on the leader: f
 
 - `POST /raft/message`: body is one `Message` as JSON. The receiver steps its node and answers `204` at once; any reply travels as a separate `POST /raft/message` to the sender. A message from a peer the chaos switches block is dropped (still `204`: a cut network does not answer).
 - `GET /raft/status`: this node's role, term, leader, last/commit/applied index. Used by `/v1/cluster` to show peers, and by `keellab`.
-- Peers come from a fixed flag: `-id n1 -peers n1=http://127.0.0.1:7070,n2=http://127.0.0.1:7071,n3=http://127.0.0.1:7072`. No membership changes.
+- Peers come from a fixed flag: `-id n1 -peers n1=http://127.0.0.1:7070,n2=http://127.0.0.1:7071,n3=http://127.0.0.1:7072`. No membership changes. `keeld` requires an odd number of nodes, at least 3, including its own `-id`.
 - Entry data is the event's JSON bytes; in the message JSON it is base64 (Go's default for `[]byte`). Simple, and readable enough with a decoder.
 
 `GET /v1/cluster` on a cluster node:
@@ -253,18 +254,18 @@ A supervisor for three local `keeld` processes, plus the server the control room
 
 ```
 keellab start [-bin bin/keeld] [-data data/lab] [-base-port 7070] [-addr 127.0.0.1:5173] [-dashboard dashboard/dist] [-shop http://127.0.0.1:3000]
-keellab demo  [-root .]          # build everything, start 3 nodes, workers, order app, dashboard; print the URL
+keellab demo  [-root .] [-fresh] # build everything, start 3 nodes, workers, order app, dashboard; print the URL
 keellab failover [-runs 10]      # measure leader killed → new leader serving writes, print the range
 ```
 
 - **Nodes:** `n1`, `n2`, `n3` on ports 7070–7072, data in `data/lab/n1..n3`, each started with the same `-peers` list, `-lab`, and `-parent-pid` (keeld exits if keellab disappears, even when keellab is killed outright and could not clean up).
 - **Kill** is a process kill (`TerminateProcess` on Windows, `SIGKILL` elsewhere): no clean shutdown, like a crash. **Restart** starts the process again on the same data directory.
-- **Cut network / Heal** call `/lab/partition` on the target node (blocking both peers) **and** on each other node (blocking the target), so the cut holds even if the target restarts. keellab remembers cuts and re-applies them to a restarted node.
+- **Cut network / Heal** call `/lab/partition` on the target node (blocking both peers) **and** on each other node (blocking the target), so the cut holds even if the target restarts. keellab remembers cuts, and a cut node that is restarted starts with `keeld -block n2,n3` (only with `-lab`): its peers are blocked before its Raft host starts, so it cannot send one message before the cut is back. (Changed while building: re-applying the cut through `/lab/partition` after the restart left a window in which the restarted node could start an election.)
 - **Serves** `dashboard/dist` (built with Vite) and proxies: `/v1/*` to the **current leader** (keellab polls every node's `/raft/status` every 250 ms; with no serving leader, `503 no_leader`), `/shop/*` to the order app, and its own lab API:
 
 | Endpoint | Does |
 |---|---|
-| `GET /lab/cluster` | every node: process state (`running`, `stopped`), cut or not, and its `/raft/status` (role, term, leader, indexes) or `unreachable`; plus the leader and when it last changed |
+| `GET /lab/cluster` | `{nodes, leader, term, health, last_change, now}`. Each node: `id`, `url`, `process` (`running`, `stopped`, `starting`), `cut`, `reachable` and `status` (its `/raft/status`: role, term, leader, indexes, `serving`). `health` is `healthy`, `electing` or `no_majority`. `last_change` is `{from, to, term, reason, lost_at, elected_at, election_ms}`, `reason` one of `killed`, `cut`, `lost` |
 | `POST /lab/nodes/{id}/kill`, `/restart`, `/cut`, `/heal` | the four buttons |
 
 - **Children are cleaned up on every exit path:** Ctrl-C, SIGTERM, a child the demo needs exiting, and the parent disappearing (scripts/demo-one.mjs's lesson: on Windows a killed parent sends no signal; keellab waits on the parent's process handle there, and polls `getppid` elsewhere). Node children (order app, workers) get `PARENT_PID` and exit when keellab does.
@@ -275,7 +276,7 @@ keellab failover [-runs 10]      # measure leader killed → new leader serving 
 `new KeelClient({ urls: [...] })` uses every URL now. Each request:
 
 1. goes to the **current** URL (first, until something moves it);
-2. on `421 not_leader` with a `leader` URL: switch to that URL and retry at once (the request was not run: a follower never proposes);
+2. on `421 not_leader` with a `leader` URL: switch to that URL and retry (the request was not run: a follower never proposes). The first redirect goes at once; repeated redirects back off like item 3, so two nodes that briefly name each other cannot make the client spin;
 3. on `503 no_leader`, or a network error: try the **next** URL after a backoff (50 ms doubling to 1 s, with jitter);
 4. gives up after `retryForMs` (default 10 s) and throws the last error.
 
@@ -285,11 +286,11 @@ The **worker survives failover**: lease, heartbeat, ack and nack go through the 
 
 ## Dashboard
 
-- `src/api/lab.ts` becomes a real client of keellab's lab API: `cluster()`, `kill(id)`, `restart(id)`, `cut(id)`, `heal(id)`. `available` is decided at run time: if `/lab/cluster` answers, the lab is there. Under plain Vite (`npm run dev`) against one keeld it is not, and the buttons say "Start keellab to use these".
+- `src/api/lab.ts` becomes a real client of keellab's lab API: `cluster()`, `kill(id)`, `restart(id)`, `cut(id)`, `heal(id)`. `available` is decided at run time: if `/lab/cluster` answers, the lab is there. Under plain Vite (`npm run dev`) against one keeld it is not, and the buttons are disabled with the hint "Start the 3-node lab to use these: npm run demo."
 - **Three node cards** from `/lab/cluster` (polled every 250 ms): role badge, term, last / commit / applied index with a small bar showing how far each node's log is, and the buttons. Kill and Restart swap with the process state; Cut network and Heal swap with the cut state.
 - **Designed states** for each card: leader, follower, candidate ("asking for votes"), down (process stopped), cut off (network cut; shows the role it believes it has), unreachable (running but not answering), starting.
 - **Cluster status line:** Healthy (names leader and term), Electing (no leader; says since when), No majority (fewer than 2 of 3 up or reachable; writes refused), Lab unreachable.
-- **Leader change, animated to explain it:** when the leader changes, the status line tells the story with measured times ("n1 went down · n3 won the election for term 5 after 0.9 s"), the old leader's card shows why it lost, a candidate's card pulses while it asks for votes, and the leader badge moves from the old card to the new one. All motion is off under `prefers-reduced-motion`; the words carry the story without it.
+- **Leader change, animated to explain it:** when the leader changes, the status line tells the story with measured times ("n1 went down. n3 won term 5 after 0.9 s without a leader."; with no majority the sentence says no leader can be elected until a majority is back), the old leader's card shows why it lost, a candidate's card pulses while it asks for votes, and the leader badge moves from the old card to the new one. All motion is off under `prefers-reduced-motion`; the words carry the story without it.
 - The event stream and stats go to `/v1/*`, which keellab proxies to the current leader. When the leader dies the stream ends, the page reconnects (to the new leader, through keellab) and reads a new snapshot, exactly as stage 4 designed. Log indexes are the same on every node, so dedupe by index still holds.
 
 ## Tests
