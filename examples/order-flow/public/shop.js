@@ -65,9 +65,12 @@ function renderOrder(o) {
     el("span", { class: "order-status", "data-status": o.status }, statusWords[o.status] || o.status),
   );
   const track = el("ol", { class: "track", "aria-label": `Steps of order ${o.orderId}` });
+  const over = o.status !== "running" && o.status !== "compensating";
   for (const s of o.steps) {
     const step = el("li", { "data-status": s.status });
-    step.append(el("span", {}, s.name), el("span", { class: "step-state" }, stateWords[s.status] || s.status));
+    // A step still pending in a finished order will never run.
+    const word = over && s.status === "pending" ? "skipped" : stateWords[s.status] || s.status;
+    step.append(el("span", {}, s.name), el("span", { class: "step-state" }, word));
     track.append(step);
   }
   item.append(head, track);
