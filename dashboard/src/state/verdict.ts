@@ -1,0 +1,23 @@
+// What the checker's report means for the Duplicated counter. Pure.
+//
+// Duplicated is the number the checker headlines, but two other counts
+// also mean "the effects file holds something it should not": effects for
+// an order the shop never placed, and lines that are not a whole effect.
+// Either one makes the verdict bad, and the counter says which.
+
+import type { VerifyReport } from "../api/types.ts";
+
+export interface EffectsVerdict {
+  state: "good" | "bad";
+  /** Problems besides duplicated effects, in words. */
+  problems: string[];
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+export function effectsVerdict(r: VerifyReport): EffectsVerdict {
+  const problems: string[] = [];
+  if (r.strayEffects > 0) problems.push(`${plural(r.strayEffects, "effect", "effects")} for orders this shop never placed`);
+  if (r.badLines > 0) problems.push(`${plural(r.badLines, "unreadable line", "unreadable lines")} in the effects file`);
+  return { state: r.duplicated === 0 && problems.length === 0 ? "good" : "bad", problems };
+}

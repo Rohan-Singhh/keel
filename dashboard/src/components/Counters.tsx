@@ -5,6 +5,7 @@
 import type { StatsView } from "../api/types.ts";
 import { formatNumber, formatTime } from "../format.ts";
 import type { Checked } from "../state/useLoadControls.ts";
+import { effectsVerdict } from "../state/verdict.ts";
 
 interface Props {
   stats: StatsView | undefined;
@@ -16,6 +17,9 @@ export function Counters({ stats, checked }: Props) {
   const submitted = w ? Object.values(w).reduce((a, b) => a + b, 0) : undefined;
   const refunded = w?.compensated ?? 0;
   const r = checked?.report;
+  // Stray effects and unreadable lines also make Duplicated bad (review
+  // fix, stage 4): otherwise the page could show green over a problem.
+  const effects = r ? effectsVerdict(r) : undefined;
   const checkedNote = checked ? `Checked ${formatTime(checked.at)}, ${formatNumber(checked.report.submitted)} orders` : "Press Verify to check";
 
   return (
@@ -24,7 +28,7 @@ export function Counters({ stats, checked }: Props) {
         <Counter label="Submitted" value={submitted} note="Live" />
         <Counter label="Completed" value={w?.completed} note={refunded > 0 ? `Live, plus ${formatNumber(refunded)} refunded` : "Live"} />
         <Counter label="Lost" value={r?.lost} note={lostNote(checked) ?? checkedNote} state={verdict(r?.lost)} />
-        <Counter label="Duplicated" value={r?.duplicated} note={checkedNote} state={verdict(r?.duplicated)} />
+        <Counter label="Duplicated" value={r?.duplicated} note={effects?.problems.length ? `${effects.problems.join("; ")} (${checkedNote.toLowerCase()})` : checkedNote} state={effects?.state} />
       </dl>
     </section>
   );
