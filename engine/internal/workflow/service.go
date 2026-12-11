@@ -29,6 +29,10 @@ type Options struct {
 	// up to this late. Default DefaultTick; below zero turns the ticker off
 	// (tests that call FireDue by hand).
 	TickEvery time.Duration
+	// IsLeader, on a cluster, tells the ticker whether this node is the
+	// serving leader; only the leader fires timers. Nil means always
+	// (a single node).
+	IsLeader func() bool
 }
 
 // Service is the workflow service layer. Safe for concurrent use.
@@ -87,14 +91,22 @@ func (s *Service) tick() {
 // with the current time and return how many workflows it moved. Apply
 // decides which timers fire (every one with fire_at <= now); the read here
 // only avoids writing to the log when nothing is due.
+//
+// On a cluster only the leader fires: timers are replicated state, so after
+// a failover the new leader's ticker fires every due timer. Two leaders
+// overlapping for a moment is harmless: the old one cannot commit, and
+// Apply fires only timers that are still due.
 func (s *Service) FireDue() (int, error) {
+	if s.opts.IsLeader != nil && !s.opts.IsLeader() {
+		return 0, nil
+	}
 	now := s.opts.Now().UnixMilli()
 	if at, ok := s.store.NextTimer(); !ok || at > now {
 		return 0, nil
 	}
 	r, err := s.store.Commit(store.Event{Type: store.EventTimersFire, ID: s.opts.NewID(), At: now})
 	if err != nil {
-		return 0, fmt.Errorf("%w: %v", queue.ErrCommit, err)
+		return 0, fmt.Errorf("%w: %w", queue.ErrCommit, err)
 	}
 	return len(r.Workflows), nil
 }
@@ -128,7 +140,7 @@ func (s *Service) Start(req StartRequest) (w store.Workflow, duplicate bool, err
 		Key:     req.IdempotencyKey,
 	})
 	if err != nil {
-		return store.Workflow{}, false, fmt.Errorf("%w: %v", queue.ErrCommit, err)
+		return store.Workflow{}, false, fmt.Errorf("%w: %w", queue.ErrCommit, err)
 	}
 	return r.Workflow, r.Duplicate, r.Err
 }

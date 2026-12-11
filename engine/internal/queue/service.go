@@ -71,7 +71,7 @@ func (s *Service) now() int64 { return s.opts.Now().UnixMilli() }
 func (s *Service) commit(e store.Event) (store.Result, error) {
 	r, err := s.store.Commit(e)
 	if err != nil {
-		return store.Result{}, fmt.Errorf("%w: %v", ErrCommit, err)
+		return store.Result{}, fmt.Errorf("%w: %w", ErrCommit, err)
 	}
 	return r, r.Err
 }

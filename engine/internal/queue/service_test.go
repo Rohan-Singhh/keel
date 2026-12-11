@@ -1,6 +1,7 @@
 package queue
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -274,5 +275,24 @@ func TestStats(t *testing.T) {
 	}
 	if s.Applied != st.Applied() || s.LastIndex != st.LastIndex() || s.Applied != 5 {
 		t.Fatalf("indexes: %+v", s)
+	}
+}
+
+type failingLog struct{ err error }
+
+func (f failingLog) Propose(context.Context, []byte) (any, error) { return nil, f.err }
+func (f failingLog) LastIndex() uint64                            { return 0 }
+
+// A failed commit keeps its cause, so the API can tell "not the leader"
+// (nothing appended) from "outcome unknown".
+func TestCommitErrorKeepsItsCause(t *testing.T) {
+	cause := errors.New("raft: not the leader")
+	st := store.NewReplicated()
+	st.Replicate(failingLog{cause})
+	svc := New(st, Options{})
+	defer svc.Close()
+	_, _, err := svc.Submit(SubmitRequest{Queue: "q", Payload: json.RawMessage(`{}`)})
+	if !errors.Is(err, ErrCommit) || !errors.Is(err, cause) {
+		t.Fatalf("Submit error %v: want both ErrCommit and the cause", err)
 	}
 }

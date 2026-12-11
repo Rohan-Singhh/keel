@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -188,5 +189,44 @@ func TestTickerFiresDueTimers(t *testing.T) {
 			t.Fatalf("ticker did not fire the timer: %+v", got)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// On a cluster only the leader fires timers; a follower's tick does
+// nothing, even with a timer due (the leader's will fire it).
+func TestFireDueOnlyOnTheLeader(t *testing.T) {
+	svc, st, clock := newTestService(t, -1)
+	leader := false
+	svc.opts.IsLeader = func() bool { return leader }
+	if _, _, err := svc.Start(StartRequest{Name: "n", Steps: []store.StepDef{{Kind: store.StepSleep, Ms: 10}, task("after", "q")}}); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Second)
+	before := st.LastIndex()
+	if n, err := svc.FireDue(); n != 0 || err != nil || st.LastIndex() != before {
+		t.Fatalf("follower FireDue: %d %v, log %d -> %d", n, err, before, st.LastIndex())
+	}
+	leader = true
+	if n, err := svc.FireDue(); n != 1 || err != nil {
+		t.Fatalf("leader FireDue: %d %v", n, err)
+	}
+}
+
+type failingLog struct{ err error }
+
+func (f failingLog) Propose(context.Context, []byte) (any, error) { return nil, f.err }
+func (f failingLog) LastIndex() uint64                            { return 0 }
+
+// A failed commit keeps its cause, so the API can tell "not the leader"
+// (nothing appended) from "outcome unknown".
+func TestCommitErrorKeepsItsCause(t *testing.T) {
+	cause := errors.New("raft: not the leader")
+	st := store.NewReplicated()
+	st.Replicate(failingLog{cause})
+	svc := New(st, Options{TickEvery: -1})
+	defer svc.Close()
+	_, _, err := svc.Start(StartRequest{Name: "n", Steps: []store.StepDef{task("a", "q")}})
+	if !errors.Is(err, queue.ErrCommit) || !errors.Is(err, cause) {
+		t.Fatalf("Start error %v: want both ErrCommit and the cause", err)
 	}
 }
