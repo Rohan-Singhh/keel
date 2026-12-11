@@ -1,0 +1,11 @@
+# private working notes, never published
+notes/
+
+# build output and local data
+bin/
+*.exe
+*.test
+*.out
+data/
+node_modules/
+dist/
