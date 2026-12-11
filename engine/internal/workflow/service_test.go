@@ -97,6 +97,27 @@ func TestStartValidation(t *testing.T) {
 	}
 }
 
+// The message must match what is accepted: 0 means "the default".
+func TestStartValidationNamesTheAttemptsRange(t *testing.T) {
+	svc, _, _ := newTestService(t, -1)
+	_, _, err := svc.Start(StartRequest{Name: "n", Steps: []store.StepDef{{Kind: store.StepTask, Name: "a", Queue: "q", MaxAttempts: -1}}})
+	want := fmt.Sprintf("max_attempts must be 0 (the default, %d) to %d", store.DefaultMaxAttempts, queue.MaxMaxAttempts)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want it to say %q", err, want)
+	}
+	if _, _, err := svc.Start(StartRequest{Name: "n", Steps: []store.StepDef{{Kind: store.StepTask, Name: "a", Queue: "q"}}}); err != nil {
+		t.Fatalf("max_attempts 0 refused: %v", err)
+	}
+}
+
+// Close is called by deferred cleanup in more than one place (keeld, tests);
+// a second call must not panic on the closed channel.
+func TestCloseTwice(t *testing.T) {
+	svc, _, _ := newTestService(t, 10*time.Millisecond)
+	svc.Close()
+	svc.Close() // and once more by the test cleanup
+}
+
 func TestStartGetAndDuplicate(t *testing.T) {
 	svc, _, clock := newTestService(t, -1)
 	w, dup, err := svc.Start(StartRequest{Name: "order", Steps: []store.StepDef{task("charge", "pay")}, IdempotencyKey: "o-1"})

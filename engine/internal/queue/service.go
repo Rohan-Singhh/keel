@@ -99,7 +99,7 @@ func (s *Service) Submit(req SubmitRequest) (job store.Job, duplicate bool, err 
 		return store.Job{}, false, invalid("idempotency_key is longer than %d bytes", MaxKeyBytes)
 	}
 	if req.MaxAttempts < 0 || req.MaxAttempts > MaxMaxAttempts {
-		return store.Job{}, false, invalid("max_attempts must be 1-%d", MaxMaxAttempts)
+		return store.Job{}, false, invalid("max_attempts must be 0 (the default, %d) to %d", store.DefaultMaxAttempts, MaxMaxAttempts)
 	}
 	if req.DelayMs < 0 || req.DelayMs > MaxDelayMs {
 		return store.Job{}, false, invalid("delay_ms must be 0-%d", MaxDelayMs)

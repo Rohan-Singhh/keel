@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/Rohan-Singhh/keel/engine/internal/queue"
@@ -36,6 +37,7 @@ type Service struct {
 	opts  Options
 	stop  chan struct{}
 	done  chan struct{} // closed when the ticker has exited
+	once  sync.Once     // Close may be called more than once
 }
 
 // New returns a service on st and starts its ticker. Call Close when done.
@@ -54,9 +56,10 @@ func New(st *store.Store, opts Options) *Service {
 	return s
 }
 
-// Close stops the ticker. It does not close the store.
+// Close stops the ticker and waits for it. It does not close the store.
+// Calling it again does nothing.
 func (s *Service) Close() {
-	close(s.stop)
+	s.once.Do(func() { close(s.stop) })
 	<-s.done
 }
 
@@ -190,7 +193,7 @@ func checkStep(st store.StepDef) error {
 			}
 		}
 		if st.MaxAttempts < 0 || st.MaxAttempts > queue.MaxMaxAttempts {
-			return fmt.Errorf("max_attempts must be 1-%d", queue.MaxMaxAttempts)
+			return fmt.Errorf("max_attempts must be 0 (the default, %d) to %d", store.DefaultMaxAttempts, queue.MaxMaxAttempts)
 		}
 		if st.Ms != 0 {
 			return fmt.Errorf("ms is for sleep steps")

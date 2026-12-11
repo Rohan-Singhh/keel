@@ -105,6 +105,16 @@ func TestSubmitValidation(t *testing.T) {
 	}
 }
 
+// The message must match what is accepted: 0 means "the default".
+func TestSubmitValidationNamesTheAttemptsRange(t *testing.T) {
+	svc, _ := newTestService(t, newClock())
+	_, _, err := svc.Submit(SubmitRequest{Queue: "q", MaxAttempts: 101})
+	want := fmt.Sprintf("max_attempts must be 0 (the default, %d) to %d", store.DefaultMaxAttempts, MaxMaxAttempts)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want it to say %q", err, want)
+	}
+}
+
 func TestSubmitDefaultsDelayAndDuplicate(t *testing.T) {
 	clock := newClock()
 	svc, _ := newTestService(t, clock)
