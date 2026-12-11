@@ -1,4 +1,5 @@
 import type { KeelClient } from "./client.js";
+import { sleep } from "./sleep.js";
 import type { Job } from "./types.js";
 
 /** What a handler gets for one delivery of a job. */
@@ -96,8 +97,14 @@ export class Worker<P = unknown> {
     await Promise.allSettled([...this.inFlight]);
   }
 
+  /**
+   * The lease loop. It watches its own run's signal, not `this.running`:
+   * after stop() and an immediate start(), `running` is true again, and a
+   * loop watching it would keep going on its aborted signal (each lease
+   * failing at once) next to the new loop, forever.
+   */
   private async run(signal: AbortSignal): Promise<void> {
-    while (this.running) {
+    while (!signal.aborted) {
       const free = this.concurrency - this.inFlight.size;
       if (free === 0) {
         await Promise.race(this.inFlight); // wait for a slot
@@ -113,7 +120,7 @@ export class Worker<P = unknown> {
           signal,
         });
       } catch (err) {
-        if (!this.running) return; // stop() aborted the long poll
+        if (signal.aborted) return; // stop() aborted the long poll
         this.onError(err);
         await sleep(1000, signal); // node down or overloaded: do not spin
         continue;
@@ -172,15 +179,4 @@ export class Worker<P = unknown> {
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-/** Resolves after ms, or at once when signal aborts. */
-function sleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const t = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => {
-      clearTimeout(t);
-      resolve();
-    }, { once: true });
-  });
 }

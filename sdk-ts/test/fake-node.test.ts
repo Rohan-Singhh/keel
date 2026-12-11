@@ -3,16 +3,19 @@
 import { createServer, type Server } from "node:http";
 import { once } from "node:events";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { KeelClient, KeelError } from "../src/index.js";
+import { KeelClient, KeelError, Worker } from "../src/index.js";
 
 let server: Server;
 let client: KeelClient;
 let answer = "{}";
+let leaseDelayMs = 0;
 
 beforeAll(async () => {
   server = createServer((_req, res) => {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(answer);
+    setTimeout(() => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(answer);
+    }, leaseDelayMs);
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -39,5 +42,27 @@ describe("KeelClient with a misbehaving node", () => {
     answer = "";
     const err = await client.dead("q").catch((e: unknown) => e);
     expect(err).toMatchObject({ code: "bad_response" });
+  });
+});
+
+describe("Worker restart", () => {
+  // Review fix: stop() then start() without awaiting stop() left the old
+  // loop running on its aborted signal: every lease failed at once with an
+  // AbortError, and the loop retried every second forever.
+  it("ends the old loop when restarted without awaiting stop", async () => {
+    answer = '{"jobs":[]}';
+    leaseDelayMs = 50; // an empty long poll
+    const errors: unknown[] = [];
+    const worker = new Worker(client, { queue: "q", waitMs: 50, onError: (e) => errors.push(e) });
+    worker.handle(() => null);
+    worker.start();
+    await new Promise((r) => setTimeout(r, 20));
+    const stopping = worker.stop(); // not awaited on purpose
+    worker.start();
+    await new Promise((r) => setTimeout(r, 1200));
+    await worker.stop();
+    await stopping;
+    leaseDelayMs = 0;
+    expect(errors).toEqual([]);
   });
 });
