@@ -17,8 +17,9 @@ import (
 //     step is done but the next step does not exist yet, so a crash cannot
 //     leave a workflow stuck between two steps.
 //   - A step job going dead (last nack, or last lease expired) fails the
-//     workflow and starts compensation: undo jobs for done steps that have
-//     a compensate queue, newest first, one at a time.
+//     workflow and starts compensation: undo jobs for steps that have a
+//     compensate queue and may have done their effect (done steps, and the
+//     step that just failed), newest first, one at a time.
 //
 // Ids and keys of step jobs are derived from the workflow id, so Apply needs
 // no randomness. Times come from the event being applied.
@@ -310,13 +311,18 @@ func (s *State) onDead(j *Job, at int64, r *Result) {
 	s.compensateNext(w, at, r)
 }
 
-// compensateNext creates the undo job of the newest done step that has a
-// compensate queue. With none left, the workflow ends: compensated if it
-// undid anything, failed if there was nothing to undo.
+// compensateNext creates the undo job of the newest step that has a
+// compensate queue and may have done its side effect: a done step, or the
+// step that just failed. A failed step is included because "failed" only
+// means its job never got acked: the charge may have gone through before
+// every lease expired. Its undo job runs first (it is the newest step that
+// ran) and must accept that there may be nothing to undo. With none left,
+// the workflow ends: compensated if it undid anything, failed if there was
+// nothing to undo.
 func (s *State) compensateNext(w *Workflow, at int64, r *Result) {
 	for i := len(w.Steps) - 1; i >= 0; i-- {
 		st := &w.Steps[i]
-		if st.Status != StepDone || st.CompensateQueue == "" {
+		if (st.Status != StepDone && st.Status != StepFailed) || st.CompensateQueue == "" {
 			continue
 		}
 		w.Status = WorkflowCompensating

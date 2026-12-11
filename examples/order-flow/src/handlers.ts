@@ -36,6 +36,17 @@ export function makeHandlers(ledger: EffectsLedger, opts: HandlerOptions): Recor
       return result(d.payload);
     };
 
+  // An undo job runs for a failed charge step too: "failed" means the
+  // charge was never acked, not that it never happened. So the refund
+  // looks for the charge's effect first (its key is the refund's key
+  // without ":compensate") and refunds only what was charged.
+  const refundEffect = step("refund", (o) => ({ refundId: `rf_${o.orderId}` }));
+  const refund: OrderHandler = async (d) => {
+    const chargeKey = d.idempotencyKey.replace(/:compensate$/, "");
+    if (!ledger.has(chargeKey)) return { refunded: false };
+    return refundEffect(d);
+  };
+
   return {
     [QUEUES.charge]: step("charge", (o) => ({ chargeId: `ch_${o.orderId}` })),
     [QUEUES.reserve]: step(
@@ -47,6 +58,6 @@ export function makeHandlers(ledger: EffectsLedger, opts: HandlerOptions): Recor
     ),
     [QUEUES.email]: step("email", () => ({ emailed: true })),
     [QUEUES.courier]: step("courier", (o) => ({ trackingId: `tr_${o.orderId}` })),
-    [QUEUES.refund]: step("refund", (o) => ({ refundId: `rf_${o.orderId}` })),
+    [QUEUES.refund]: refund,
   };
 }

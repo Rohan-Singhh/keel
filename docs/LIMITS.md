@@ -35,6 +35,7 @@ Keel is a learning project. These limits are known and deliberate. Each says wha
 
 - **Workflows are declared step lists, not code.** No branches, loops, parallel steps or signals (PRD P2). Each start carries its own steps; nothing checks that two workflows with the same name have the same steps, and there is no versioning.
 - **Requeue does not revive a failed workflow.** Requeueing a dead step job runs the job again, but the workflow (already failed or compensating) ignores its ack; the history records `ignored`.
+- **The failed step's undo can run while that step's handler is still running.** A step whose leases all expired goes dead and its undo job starts, but a stalled worker may still be inside the handler. If it charges after the refund looked for the charge, the charge stays; the checker reports it (a compensated order with a charge and no refund counts as lost). *Fix:* fencing: the effect store must refuse writes from a lease that is no longer current.
 - **An undo job that dies stops compensation.** The workflow is `failed` and older steps are not undone. *Fix:* retry undo without a limit, or park the workflow for a human.
 - **Timers fire up to one tick late** (100 ms by default, `keeld -timer-tick`), plus commit time. A timer whose time passed while the node was down fires on the first tick after restart.
 - **`NextTimer` scans every timer**, and `timers_fire` scans them again. Fine for thousands. *Fix:* a heap keyed by `fire_at`.

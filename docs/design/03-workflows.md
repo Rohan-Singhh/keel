@@ -7,7 +7,7 @@ Scope: one node. A workflow is a declared list of steps; each `task` step runs a
 1. A workflow moves to its next step exactly when its current step's job is acked, and the log alone decides this: replay rebuilds the same workflow, the same step jobs and the same history.
 2. After a crash, a running workflow continues from the first unfinished step. Nothing has to "resume" it: its state and its current job are in the log.
 3. A `sleep` step survives a restart: the timer lives in state, not in a goroutine.
-4. A step that fails for good fails the workflow, and the undo jobs of earlier steps run in reverse order (refund the charge).
+4. A step that fails for good fails the workflow, and the undo jobs of earlier steps, and of the failed step itself, run in reverse order (refund the charge).
 5. With workers that use the idempotency key, an order run under worker kills ends with no lost and no duplicated side effects (measured by the demo's checker).
 
 ## Approaches considered
@@ -85,7 +85,9 @@ Plus hooks in the stage 2 events, all inside the same Apply:
 
 **Firing a timer:** the sleep step is `done` and the next step is entered with the same payload (a sleep has no result).
 
-**A step job going dead:** the workflow fails with `error = "step <i> (<name>) failed: <last error>"`. If any `done` step has a `compensate_queue`, the workflow goes `compensating` and the undo job of the **newest** such step is created. Each undo ack creates the next older one. When none is left, the workflow is `compensated`.
+**A step job going dead:** the workflow fails with `error = "step <i> (<name>) failed: <last error>"`. If any `done` step, or the step that just failed, has a `compensate_queue`, the workflow goes `compensating` and the undo job of the **newest** such step is created. Each undo ack creates the next older one. When none is left, the workflow is `compensated`.
+
+The failed step is included because `failed` only means its job was never acked, not that its effect never happened: a charge handler can charge, then lose every lease (worker stalled or killed) until the job goes dead. Its undo job therefore runs first and must accept that there may be nothing to undo; the order demo's refund handler looks for the charge's effect and refunds nothing if there is none. (Changed after the stage 3 review: the first version undid only `done` steps, so such a charge stayed charged.)
 
 **Acks the workflow is not waiting for** change the job (it is done) but not the workflow; history records `ignored`. This happens only when someone requeues a dead step job after its workflow already failed: requeue does not revive a failed workflow (limit, below).
 

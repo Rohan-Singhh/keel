@@ -61,7 +61,7 @@ Dependencies point down only (`workflow` uses `queue` for shared validation and 
 | A workflow never stalls between two steps | the ack of a step and the next step's job are one log record: `onAcked` → `enterStep` (`internal/store/state_workflow.go`) |
 | A workflow continues after a crash from its first unfinished step | its state and its current job are rebuilt by replay; an unacked job is redelivered |
 | A sleep survives restarts | `fire_at` is state (`internal/store/state_timer.go`); the ticker commits `timers_fire` once due |
-| A failed order is refunded | `onDead` → `compensateNext`: undo jobs for done steps, newest first |
+| A failed order is refunded | `onDead` → `compensateNext`: undo jobs for done steps and the failed step, newest first; the refund refunds only a charge that happened |
 | Same order key, one workflow | `startWorkflow` looks the key up per workflow name |
 | The order demo applies each effect once | handlers skip keys already in the effects file; the checker counts each effect per order, whatever its key, and requires exactly the effects the order's final status allows (`examples/order-flow/src/verify.ts`) |
 

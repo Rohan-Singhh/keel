@@ -77,7 +77,7 @@ The worker leases jobs (long poll), heartbeats every `leaseMs / 3`, acks what th
 
 ### Workflows
 
-A workflow is a declared list of steps. Each `task` step runs as an ordinary job in its queue; a `sleep` step is a timer that survives restarts. Each step receives the workflow input merged with every earlier step's result. If a step fails for good, the undo jobs of earlier steps run, newest first.
+A workflow is a declared list of steps. Each `task` step runs as an ordinary job in its queue; a `sleep` step is a timer that survives restarts. Each step receives the workflow input merged with every earlier step's result. If a step fails for good, the undo jobs of earlier steps, and of the failed step itself (it may have done its effect before losing its lease), run newest first. An undo handler must therefore accept that there may be nothing to undo.
 
 ```ts
 import { defineWorkflow } from "@keel/sdk";

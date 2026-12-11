@@ -309,6 +309,44 @@ func TestWorkflowCompensatesNewestFirst(t *testing.T) {
 	}
 }
 
+// A step that fails for good may still have done its side effect (the
+// charge went through, then every lease expired before the ack). So a
+// failed step with a compensate queue is undone too, first, since it is the
+// newest step that ran. Its undo job must tolerate "nothing to undo".
+func TestWorkflowCompensatesTheFailedStepToo(t *testing.T) {
+	s := NewState()
+	charge := task("charge", "pay")
+	charge.CompensateQueue = "refund"
+	charge.MaxAttempts = 1
+	s.Apply(startWF("W", 0, charge, task("email", "mail")))
+	s.Apply(leaseReq("pay", 1, 100, 1))     // the worker charges, then dies
+	r := s.Apply(leaseReq("pay", 1, 100, 200)) // expired on its last attempt: dead
+	if len(r.Dead) != 1 || len(r.Created) != 1 {
+		t.Fatalf("dead charge: dead %d, created %d, want the refund job", len(r.Dead), len(r.Created))
+	}
+	undo := r.Created[0]
+	if undo.ID != "W-c0" || undo.Queue != "refund" || undo.IdempotencyKey != "W:0:compensate" || !undo.Compensation {
+		t.Fatalf("undo job: %+v", undo)
+	}
+	if string(undo.Payload) != `{"order":7}` { // no result: the step never finished
+		t.Fatalf("undo payload %s", undo.Payload)
+	}
+	w := mustWorkflow(t, s, "W")
+	if w.Status != WorkflowCompensating || w.Steps[0].Status != StepCompensating {
+		t.Fatalf("compensating: %+v", w)
+	}
+	runStep(t, s, "refund", `{"refunded":false}`, 300)
+	w = mustWorkflow(t, s, "W")
+	if w.Status != WorkflowCompensated || w.Steps[0].Status != StepCompensated || w.Steps[1].Status != StepPending {
+		t.Fatalf("compensated: %+v", w)
+	}
+	want := []string{"workflow_started", "step_started", "attempt_started", "step_failed",
+		"compensation_started", "attempt_started", "compensation_done", "workflow_compensated"}
+	if got := historyKinds(w); !reflect.DeepEqual(got, want) {
+		t.Fatalf("history %v\nwant    %v", got, want)
+	}
+}
+
 func TestWorkflowUndoThatDiesFailsTheWorkflow(t *testing.T) {
 	s := NewState()
 	a := task("a", "q")

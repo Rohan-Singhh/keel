@@ -30,8 +30,17 @@ describe("order handlers", () => {
 
   it("fail the reservation when the item is out of stock, and refund", async () => {
     const { path, handlers } = setup();
+    await handlers[QUEUES.charge](delivery("w:0"));
     await expect(handlers[QUEUES.reserve](delivery("w:1", { ...order, outOfStock: true } as Payload))).rejects.toThrow("out of stock");
     expect(await handlers[QUEUES.refund](delivery("w:0:compensate", { ...order, chargeId: "ch_o1" } as Payload))).toEqual({ refundId: "rf_o1" });
-    expect(readEffects(path).effects.map((e) => e.effect)).toEqual(["refund"]);
+    expect(readEffects(path).effects.map((e) => e.effect)).toEqual(["charge", "refund"]);
+  });
+
+  it("refund nothing when the charge never happened", async () => {
+    // The charge step itself failed for good before charging; the engine
+    // still runs its undo job, because it cannot know whether it charged.
+    const { path, handlers } = setup();
+    expect(await handlers[QUEUES.refund](delivery("w:0:compensate"))).toEqual({ refunded: false });
+    expect(readEffects(path).effects).toEqual([]);
   });
 });

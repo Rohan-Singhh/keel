@@ -43,6 +43,12 @@ export class EffectsLedger {
     return true;
   }
 
+  /** Whether an effect with this key is in the file (by any process). */
+  has(key: string): boolean {
+    this.catchUp();
+    return this.keys.has(key);
+  }
+
   /** Reads lines appended since the last call. */
   private catchUp(): void {
     let fd: number;
