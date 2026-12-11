@@ -3,9 +3,16 @@
 
 const form = document.getElementById("order-form");
 const button = document.getElementById("place");
-const message = document.getElementById("message");
+const buttonLabel = button.querySelector(".label");
+const status = document.getElementById("status");
 const list = document.getElementById("order-list");
 const empty = document.getElementById("empty");
+const ordersError = document.getElementById("orders-error");
+
+// The app answers a placement only once the cluster has (it retries for up
+// to 15 s while a leader is elected). After this long without an answer,
+// the page says it is retrying rather than just "placing".
+const RETRYING_AFTER_MS = 1200;
 
 // Words a shopper understands, for each step state the node reports.
 const stateWords = {
@@ -20,39 +27,66 @@ const stateWords = {
 };
 const statusWords = {
   running: "In progress",
-  completed: "Delivered to courier",
+  completed: "Handed to courier",
   failed: "Failed",
   compensating: "Refunding",
   compensated: "Refunded",
-  unknown: "Unknown",
+  unknown: "Status unavailable",
   submitting: "Waiting for the cluster",
 };
+
+let newestPlaced = ""; // the order this page just placed, marked once in the list
+
+/** Shows one state in the status block: placing, retrying, placed, unconfirmed or error. */
+function show(kind, title, body) {
+  status.dataset.kind = kind;
+  status.querySelector(".status-title").textContent = title;
+  status.querySelector(".status-body").textContent = body;
+  status.hidden = false;
+}
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   button.disabled = true;
-  message.classList.remove("error");
-  message.textContent = "Placing order…";
+  buttonLabel.textContent = "Placing order…";
+  show("placing", "Placing your order", "Saving it, then starting its workflow on the cluster.");
+  const slow = setTimeout(() => {
+    show(
+      "retrying",
+      "The cluster is electing a leader, retrying",
+      "Your order is saved. The shop keeps asking the cluster for up to 15 seconds, so a node going down does not lose it.",
+    );
+  }, RETRYING_AFTER_MS);
   try {
     const res = await fetch("/orders", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ outOfStock: form.elements.outOfStock.checked }),
     });
-    const body = await res.json();
+    const body = await res.json().catch(() => ({}));
     if (res.status === 503 && body.code === "unconfirmed") {
-      message.textContent = `Order ${body.orderId} is on record, but the cluster has not confirmed it yet. It may still go through.`;
-      await refresh();
-      return;
+      newestPlaced = body.orderId;
+      show(
+        "unconfirmed",
+        "Order saved, not confirmed yet",
+        `The cluster did not answer within 15 seconds, so order ${body.orderId} may or may not go through. If it does, it appears below; nothing is charged twice.`,
+      );
+    } else if (!res.ok) {
+      throw new Error(body.error || `the shop server answered ${res.status}`);
+    } else {
+      newestPlaced = body.order.orderId;
+      const refund = form.elements.outOfStock.checked ? " It will run out of stock and the charge will be refunded." : "";
+      show("placed", "Order placed", `Order ${body.order.orderId} is on its way. Follow its four steps under Your orders.${refund}`);
     }
-    if (!res.ok) throw new Error(body.error || `the app answered ${res.status}`);
-    message.textContent = `Order ${body.order.orderId} placed.`;
-    await refresh();
+    refresh(); // not awaited: the list can be slow while the cluster is down
   } catch (err) {
-    message.classList.add("error");
-    message.textContent = `Order not placed: ${err.message}. Is keeld running?`;
+    // fetch rejects with a TypeError when nothing answers at all.
+    const why = err instanceof TypeError ? "The shop server did not answer" : err.message;
+    show("error", "Order not placed", `${why}. Check that the shop server and the Keel nodes are running (npm run demo), then try again.`);
   } finally {
+    clearTimeout(slow);
     button.disabled = false;
+    buttonLabel.textContent = "Place order";
   }
 });
 
@@ -63,13 +97,24 @@ function el(tag, attrs = {}, text) {
   return node;
 }
 
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
 function renderOrder(o) {
   const item = el("li", { class: "order" });
+  if (o.orderId === newestPlaced) {
+    item.setAttribute("data-new", "");
+    newestPlaced = "";
+  }
   const head = el("div", { class: "order-head" });
-  head.append(
-    el("span", { class: "order-id" }, o.orderId),
-    el("span", { class: "order-status", "data-status": o.status }, statusWords[o.status] || o.status),
-  );
+  const id = el("span", { class: "order-id" }, o.orderId);
+  id.append(el("span", { class: "order-time" }, timeFmt.format(new Date(o.at))));
+  head.append(id, el("span", { class: "order-status", "data-status": o.status }, statusWords[o.status] || o.status));
+  item.append(head);
+
+  if (o.status === "submitting") {
+    item.append(el("p", { class: "order-wait" }, "Saved here. The cluster has not confirmed it started yet."));
+    return item;
+  }
   const track = el("ol", { class: "track", "aria-label": `Steps of order ${o.orderId}` });
   const over = o.status !== "running" && o.status !== "compensating";
   for (const s of o.steps) {
@@ -79,22 +124,28 @@ function renderOrder(o) {
     step.append(el("span", {}, s.name), el("span", { class: "step-state" }, word));
     track.append(step);
   }
-  item.append(head, track);
-  if (o.status === "compensated" || o.status === "compensating") {
-    item.append(el("p", { class: "note" }, "Out of stock: the charge was refunded."));
-  }
+  item.append(track);
+  if (o.status === "compensating") item.append(el("p", { class: "note" }, "Out of stock: refunding the charge."));
+  if (o.status === "compensated") item.append(el("p", { class: "note" }, "Out of stock: the charge was refunded."));
   return item;
 }
 
+let refreshing = false;
+
 async function refresh() {
+  if (refreshing) return; // one request at a time, however slow
+  refreshing = true;
   try {
     const res = await fetch("/orders");
-    if (!res.ok) return;
+    if (!res.ok) throw new Error(String(res.status));
     const { orders } = await res.json();
+    ordersError.hidden = true;
     empty.hidden = orders.length > 0;
     list.replaceChildren(...orders.map(renderOrder));
   } catch {
-    // the app is restarting; the next refresh will catch up
+    ordersError.hidden = false; // the next refresh tries again
+  } finally {
+    refreshing = false;
   }
 }
 

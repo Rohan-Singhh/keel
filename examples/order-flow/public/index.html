@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Keel shop</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%2310202a' d='M2 6h16l-5.5 6H7.5zM9 12h2v5H9z'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/shop.css">
   <script src="/shop.js" defer></script>
 </head>
@@ -14,32 +15,95 @@
       <span class="brand-name">Keel</span>
       <span class="brand-page">Shop</span>
     </div>
+    <span class="topbar-note">Demo store. No real cards are charged.</span>
   </header>
 
   <main class="page">
     <section class="product" aria-labelledby="product-name">
-      <h1 id="product-name">Keel mug</h1>
-      <p class="price">$18.00</p>
-      <p class="blurb">Stoneware, 350 ml. Each order runs as a Keel workflow: charge the card, reserve stock, send the email, book the courier.</p>
+      <figure class="stage">
+        <svg class="mug" viewBox="0 0 260 210" role="img" aria-labelledby="mug-title">
+          <title id="mug-title">The Keel mug: a navy-glazed stoneware mug with the Keel mark on its side</title>
+          <defs>
+            <linearGradient id="glaze" x1="0" x2="1" y1="0" y2="0">
+              <stop offset="0" stop-color="#0d2433"/>
+              <stop offset="0.22" stop-color="#1f4d68"/>
+              <stop offset="0.42" stop-color="#245a78"/>
+              <stop offset="0.78" stop-color="#173c52"/>
+              <stop offset="1" stop-color="#0b1f2c"/>
+            </linearGradient>
+            <linearGradient id="clay" x1="0" x2="1" y1="0" y2="0">
+              <stop offset="0" stop-color="#a7adae"/>
+              <stop offset="0.35" stop-color="#d6d9d7"/>
+              <stop offset="1" stop-color="#9aa1a3"/>
+            </linearGradient>
+            <linearGradient id="inside" x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0" stop-color="#132f41"/>
+              <stop offset="1" stop-color="#2b6383"/>
+            </linearGradient>
+            <linearGradient id="shine" x1="0" x2="1">
+              <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+              <stop offset="0.5" stop-color="#fff" stop-opacity="0.28"/>
+              <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+            </linearGradient>
+            <filter id="soft" x="-30%" y="-200%" width="160%" height="500%"><feGaussianBlur stdDeviation="5"/></filter>
+            <clipPath id="body"><path d="M66 58 L71 178 A47 9 0 0 0 165 178 L170 58 Z"/></clipPath>
+          </defs>
+          <ellipse cx="124" cy="187" rx="70" ry="8" fill="#10202a" opacity="0.16" filter="url(#soft)"/>
+          <!-- handle -->
+          <path d="M166 82 C204 78 214 98 210 118 C206 140 186 150 162 148" fill="none" stroke="#0f2a3b" stroke-width="15" stroke-linecap="round"/>
+          <path d="M168 84 C200 82 208 99 205 117 C202 135 186 143 165 144" fill="none" stroke="#2a6283" stroke-width="3" stroke-linecap="round" opacity="0.55"/>
+          <!-- body: glaze over raw stoneware foot -->
+          <g clip-path="url(#body)">
+            <rect x="60" y="50" width="120" height="140" fill="url(#clay)"/>
+            <path d="M60 50 H180 V160 C170 165 162 158 152 163 C142 168 136 160 126 164 C116 168 108 160 98 165 C88 169 80 161 70 165 L60 166 Z" fill="url(#glaze)"/>
+            <rect x="84" y="50" width="22" height="118" fill="url(#shine)"/>
+            <g fill="#ffffff" opacity="0.2" transform="translate(98 92) scale(1.9)">
+              <path d="M2 6h16l-5.5 6H7.5z"/><path d="M9 12h2v5H9z"/>
+            </g>
+          </g>
+          <!-- rim and inside -->
+          <ellipse cx="118" cy="58" rx="52" ry="10.5" fill="#2f6b8c"/>
+          <ellipse cx="118" cy="59" rx="46.5" ry="8.2" fill="url(#inside)"/>
+          <path d="M70 58 A48 9.5 0 0 0 166 58" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="1.5"/>
+        </svg>
+      </figure>
+
+      <div class="product-head">
+        <h1 id="product-name">Keel mug</h1>
+        <p class="price">$18.00</p>
+      </div>
+      <p class="blurb">Stoneware, 350 ml, glazed in harbour navy. Each order runs as a Keel workflow: charge the card, reserve stock, send the email, book the courier.</p>
 
       <form id="order-form">
+        <button type="submit" id="place"><span class="spinner" aria-hidden="true"></span><span class="label">Place order</span></button>
         <label class="check">
           <input type="checkbox" name="outOfStock" id="out-of-stock">
-          <span>Simulate out of stock (the charge is refunded)</span>
+          <span>Simulate out of stock, to see the charge refunded</span>
         </label>
-        <button type="submit" id="place">Place order</button>
-        <p id="message" class="message" role="status" aria-live="polite"></p>
       </form>
+
+      <div id="status" class="status" role="status" aria-live="polite" hidden>
+        <span class="status-icon" aria-hidden="true"></span>
+        <div class="status-text">
+          <p class="status-title"></p>
+          <p class="status-body"></p>
+        </div>
+      </div>
     </section>
 
     <section class="panel orders" aria-labelledby="orders-title">
       <header class="panel-head">
         <h2 id="orders-title">Your orders</h2>
-        <span class="panel-meta">Newest first</span>
+        <span class="panel-meta" id="orders-meta">Newest first</span>
       </header>
-      <div id="empty" class="empty">
+      <p id="orders-error" class="panel-alert" role="alert" hidden>Can't reach the shop server. Trying again every second.</p>
+      <div id="empty" class="empty" hidden>
+        <svg class="empty-art" viewBox="0 0 120 40" aria-hidden="true">
+          <rect x="0" y="16" width="27" height="6" rx="3"/><rect x="31" y="16" width="27" height="6" rx="3"/>
+          <rect x="62" y="16" width="27" height="6" rx="3"/><rect x="93" y="16" width="27" height="6" rx="3"/>
+        </svg>
         <p class="empty-title">No orders yet</p>
-        <p>Place one to watch it move through its four steps.</p>
+        <p>Place one and watch it move through its four steps: charge, reserve, email, courier.</p>
       </div>
       <ol id="order-list" class="order-list"></ol>
     </section>
