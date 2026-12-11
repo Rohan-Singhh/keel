@@ -84,6 +84,10 @@ export function reducer(state: State, action: Action): State {
     }
 
     case "snapshot": {
+      // Only a stream that is open and waiting for its snapshot can take
+      // one. A late snapshot (the stream ended meanwhile, or a newer one
+      // already applied) would claim "live" with frames missing.
+      if (state.stream !== "syncing") return state;
       const workflows = { ...state.workflows };
       for (const view of action.workflows) workflows[view.id] = rowFromView(view, workflows[view.id]);
       let next: State = { ...state, stream: "live", buffer: [], workflows: trim(workflows), applied: Math.max(state.applied, action.applied) };

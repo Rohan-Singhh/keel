@@ -62,6 +62,9 @@ export function useEventStream(keel: KeelApi, shop: ShopApi, onResync: () => voi
           dispatch({ type: "frame", frame: JSON.parse(m.data) as ChangeFrame });
         };
         await readEventStream(keel.eventsUrl, onMessage, stream.signal).catch(() => undefined);
+        // The stream is over: abort its snapshot read too, so a late answer
+        // cannot arrive for a stream that no longer exists.
+        stream.abort();
         stop.signal.removeEventListener("abort", abortStream);
         if (stop.signal.aborted) return;
         dispatch({ type: "closed" });

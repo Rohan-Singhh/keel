@@ -160,4 +160,18 @@ describe("resync and reconnect", () => {
     // Frames arriving before the next stream opens are not trusted.
     expect(run(s, { type: "frame", frame: frame(5, "job_acked") }).applied).toBe(4);
   });
+
+  // Review fix (stage 4): a snapshot read for a stream that has since ended
+  // must not claim the page is live; frames after it would be missed.
+  it("ignores a snapshot that arrives after the stream ended", () => {
+    const s = run(initialState, { type: "opened" }, { type: "closed" }, { type: "snapshot", applied: 9, workflows: [wf("A", "running", ["running", "pending", "pending", "pending"])] });
+    expect(s.stream).toBe("reconnecting");
+    expect(s.applied).toBe(0);
+    expect(s.workflows).toEqual({});
+  });
+
+  it("ignores a snapshot while already live", () => {
+    const before = live(3);
+    expect(run(before, { type: "snapshot", applied: 9, workflows: [] })).toBe(before);
+  });
 });
