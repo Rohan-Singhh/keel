@@ -1,0 +1,66 @@
+/* Design tokens: the one place colours, type, spacing and motion are set.
+   The shop page (examples/order-flow/public/shop.css) copies these values;
+   keep the two in step.
+
+   Direction: a chart room. Cool paper and navy ink from the harbour, crisp
+   1px rules, and one sharp accent, signal-flag amber, which only ever means
+   "in motion": a running step, the leader, the action that starts work.
+   Deep blue means done; red means failed or lost. Nothing else has colour.
+
+   Contrast (WCAG, measured): ink on surface 16.6:1; ink-2 9.1:1; muted
+   5.4:1 on surface, 4.9:1 on bg; done 8.8:1; fail 6.5:1 (5.7:1 on
+   fail-soft); warn 6.3:1; accent-ink on accent-soft 8.5:1; ink on accent
+   9.2:1. */
+:root {
+  color-scheme: light;
+
+  --bg: #f3f5f6;
+  --surface: #ffffff;
+  --surface-2: #f7f9fa; /* panel headers, hover */
+  --ink: #10202a;
+  --ink-2: #364b56; /* secondary text */
+  --muted: #5a6d77; /* tertiary text, labels */
+  --line: #dfe5e8;
+  --line-strong: #c4cfd5;
+
+  --accent: #f2b705;
+  --accent-hover: #ffc61f;
+  --accent-edge: #d49f00;
+  --accent-soft: #fff4d2;
+  --accent-ink: #5c4300;
+  --done: #1d4f6e;
+  --done-soft: #e4eef4;
+  --fail: #b3261e;
+  --fail-soft: #fcebe8;
+  --warn: #8a5300;
+
+  --font: "Segoe UI Variable Text", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", sans-serif;
+  --font-display: "Segoe UI Variable Display", "SF Pro Display", var(--font);
+
+  /* Type scale (rem): small steps for UI, one big step for the status. */
+  --text-xs: 0.75rem; /* 12: meta, indexes */
+  --text-sm: 0.8125rem; /* 13: labels, step names, feed */
+  --text-md: 0.9375rem; /* 15: body */
+  --text-lg: 1.125rem; /* 18: panel numbers */
+  --text-xl: 1.75rem; /* 28: counters */
+  --text-2xl: 2.5rem; /* 40: the status */
+
+  /* Spacing: a 4px grid. */
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s5: 1.5rem;
+  --s6: 2rem;
+  --s7: 3rem;
+
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --shadow-sm: 0 1px 2px rgb(16 32 42 / 0.06);
+  --shadow-md: 0 1px 2px rgb(16 32 42 / 0.05), 0 6px 16px -6px rgb(16 32 42 / 0.12);
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --fast: 160ms;
+  --medium: 240ms;
+}

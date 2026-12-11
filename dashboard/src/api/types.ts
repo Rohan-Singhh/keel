@@ -1,0 +1,134 @@
+// Wire shapes: what keeld and the order app send, field for field
+// (snake_case, as on the wire). Only the fields the page reads are listed;
+// see engine/internal/api/view.go and workflows.go for the full views.
+
+export type WorkflowStatus = "running" | "completed" | "failed" | "compensating" | "compensated";
+
+export type StepStatus =
+  | "pending"
+  | "running"
+  | "sleeping"
+  | "done"
+  | "failed"
+  | "compensating"
+  | "compensated"
+  | "compensation_failed";
+
+export interface StepView {
+  index: number;
+  kind: "task" | "sleep";
+  name?: string;
+  queue?: string;
+  status: StepStatus;
+}
+
+export interface HistoryEntry {
+  at: number;
+  kind: string; // workflow_started, attempt_started, step_done, ...
+  step?: number; // absent for the workflow as a whole
+  undo?: boolean; // about the step's undo job
+  attempt?: number;
+  worker?: string;
+  error?: string;
+}
+
+/** A workflow. Event-stream frames leave out history (and step payloads). */
+export interface WorkflowView {
+  id: string;
+  name: string;
+  status: WorkflowStatus;
+  input: unknown;
+  error?: string;
+  current_step: number;
+  steps: StepView[];
+  history?: HistoryEntry[];
+  started_at: number;
+  finished_at?: number;
+}
+
+export interface JobView {
+  id: string;
+  queue: string;
+  status: "pending" | "leased" | "done" | "dead";
+  attempt: number;
+  worker?: string;
+  last_error?: string;
+  workflow_id?: string;
+  step?: number;
+  compensation?: boolean;
+}
+
+/** One `data:` frame of GET /v1/events: one applied event. */
+export interface ChangeFrame {
+  index: number; // log index: the identity of the event
+  type: string; // job_submitted, lease_requested, job_acked, ...
+  at: number;
+  id: string;
+  queue?: string;
+  job?: JobView; // the job after the event
+  jobs?: JobView[]; // lease_requested: jobs handed out
+  dead?: JobView[]; // lease_requested: expired on their last attempt
+  duplicate?: boolean;
+  workflows?: WorkflowView[]; // workflows the event changed
+  created?: JobView[]; // jobs the event created (a next step, an undo)
+  error?: string; // Apply turned the event down; it changed nothing
+}
+
+export interface NodeView {
+  id: string;
+  url: string;
+  role: string; // "leader" | "follower" | "candidate" | "down" (stage 5)
+  term: number;
+  last_index: number;
+  applied_index: number;
+}
+
+/** GET /v1/cluster. */
+export interface ClusterView {
+  mode: string; // "single" until stage 5
+  leader: string;
+  term: number;
+  nodes: NodeView[];
+}
+
+/** GET /v1/stats. */
+export interface StatsView {
+  queues: Record<string, Record<string, number>>;
+  dead: number;
+  workflows: Record<WorkflowStatus, number>;
+  applied_index: number;
+  last_index: number;
+}
+
+/** GET /shop/load (the order app's load generator). */
+export interface LoadStatus {
+  running: boolean;
+  submitted: number;
+  failed: number;
+  total: number;
+  perSecond: number;
+}
+
+/** POST /shop/load/verify (the order app's checker). */
+export interface VerifyReport {
+  submitted: number;
+  completed: number;
+  compensated: number;
+  lost: number;
+  duplicated: number;
+  unfinished: number;
+  failed: number;
+  missingWorkflows: number;
+  missingEffects: number;
+  extraEffects: number;
+  strayEffects: number;
+  redeliveries: number;
+  badLines: number;
+}
+
+/** One row of GET /shop/orders. */
+export interface OrderSummary {
+  orderId: string;
+  workflowId: string;
+  at: number;
+}
