@@ -201,6 +201,7 @@ Workflow `order`: `charge` (compensated by `refund`) → `reserve` → `email` �
 
 - **Requeue does not revive a failed workflow.** Requeueing a dead step job runs the job again, but its ack is ignored by the (already failed or compensating) workflow.
 - **An undo job that dies stops compensation.** The workflow is `failed`; older steps are not undone. A real saga would retry undo forever or page a human.
+- **A step whose queue nobody leases never ends.** No step deadline exists, and a last-attempt lease that expired is only turned into `dead` by the next lease request on that queue (stage 2 rule). With no worker left on the queue, the workflow stays `running` and compensation never starts. Documented, not fixed: burying expired leases from the ticker would add a second writer path for queue state; stage 5 may revisit. (Found in the stage 3 review.)
 - **Steps run one at a time.** No parallel steps, no signals (PRD P2).
 - **Timers fire up to one tick late** (100 ms by default), and `NextTimer` scans all timers.
 - **Workflows and their history are never deleted**, like jobs.
