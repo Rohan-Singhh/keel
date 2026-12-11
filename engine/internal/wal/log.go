@@ -71,8 +71,14 @@ type Log struct {
 // Recovery rules:
 //   - Files whose names are not segment names are ignored.
 //   - Segments must be contiguous, starting at index 1.
-//   - A torn or corrupt record in the last segment is a crash mid-write: the
-//     file is cut back to the last good record.
+//   - A bad record at the very end of the last segment (the file ends inside
+//     it, or only zeros follow it) is a crash mid-write: the file is cut
+//     back to the last good record. That record was never acknowledged:
+//     a batch is acknowledged only after it is synced, and a synced batch
+//     is never cut short by a later crash.
+//   - A bad record with more data after it is damage, wherever it is:
+//     ErrCorrupt, and the file is left as found. Cutting there would drop
+//     records that were acknowledged (review fix, stage 6).
 //   - A last segment holding no more than a partial header is a crash while
 //     starting a new segment: it is removed.
 //   - A bad record anywhere else is reported as ErrCorrupt.
@@ -119,7 +125,7 @@ func Open(dir string, opts Options) (*Log, error) {
 			return nil, err
 		}
 		if res.err != nil {
-			if !isLast {
+			if !isLast || errors.Is(res.err, errCorrupt) {
 				return nil, fmt.Errorf("%w: %s at offset %d: %v", ErrCorrupt, segmentName(first), res.validSize, res.err)
 			}
 			if err := truncateFile(path, res.validSize); err != nil {

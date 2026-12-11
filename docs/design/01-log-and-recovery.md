@@ -78,7 +78,7 @@ While the disk is busy syncing batch 1, new requests pile up and become batch 2.
 
 1. List segments, check they are contiguous.
 2. Read every record of every segment, checking length and CRC.
-3. A bad or incomplete record in the **last** segment is a torn tail: cut the file at the start of that record and continue.
+3. A bad or incomplete record at the very **end** of the last segment is a torn tail: cut the file at the start of that record and continue. "At the end" means the file ends inside the record (or at its claimed end), or only zeros follow it. (Changed in stage 6 after the stage 5 review: any bad record in the last segment used to be cut, which drops acknowledged records when the cause is damage, not a crash. A bad record with more data after it now refuses to open, like rule 4.)
 4. A bad record in an **earlier** segment is corruption: refuse to open.
 
 ### Failure rule
@@ -134,7 +134,7 @@ Anything that varies (time, ids) is put into the event by the caller before the 
 ## Known limits of stage 1 (also in `docs/LIMITS.md`)
 
 - Killing a process does not test power loss: data already handed to the operating system survives a process kill even without a sync. The sync path is covered by code review and the torn-tail tests, not by pulling the plug.
-- A damaged record in the middle of the last segment is treated like a torn tail, so records after it are dropped. Telling the two apart needs replication (stage 5).
+- A damaged record in the middle of the last segment is reported as corruption (since stage 6), so the node refuses to start and needs repair by hand. Damage inside the very last record looks exactly like a torn write and is still cut.
 - No snapshots yet: restart time grows with log size.
 - Directory entries for new segment files are synced on Linux and macOS; Windows offers no way to do this.
 

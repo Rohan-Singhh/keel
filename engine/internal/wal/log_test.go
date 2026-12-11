@@ -365,3 +365,79 @@ func TestPartialHeaderLastSegment(t *testing.T) {
 		t.Fatalf("append index %d, want %d", got, last+1)
 	}
 }
+
+// Review fix, stage 6: damage in the middle of the last segment used to be
+// cut like a torn tail, silently dropping records the node had already
+// acknowledged (on a cluster: entries it had promised the leader). Only a
+// file that ends inside the bad record is a torn write; anything after a
+// bad record means real damage, and Open refuses.
+func TestDamageInTheMiddleOfTheLastSegmentIsCorrupt(t *testing.T) {
+	data, _ := fiveRecordSegment(t)
+	rec := headerSize + len("record-1")
+	cases := map[string]func(d []byte){
+		"payload byte of record 2": func(d []byte) { d[segmentHeaderSize+rec+headerSize] ^= 0xFF },
+		"checksum of record 1":     func(d []byte) { d[segmentHeaderSize+4] ^= 0x01 },
+		"length of record 3 too big": func(d []byte) {
+			d[segmentHeaderSize+2*rec+3] = 0xFF // length > MaxPayload
+		},
+		"length of record 3 zeroed": func(d []byte) {
+			copy(d[segmentHeaderSize+2*rec:], []byte{0, 0, 0, 0})
+		},
+		"length of record 4 grown within the file": func(d []byte) {
+			d[segmentHeaderSize+3*rec] += 2 // claims 2 bytes of record 5
+		},
+	}
+	for name, damage := range cases {
+		t.Run(name, func(t *testing.T) {
+			d := append([]byte(nil), data...)
+			damage(d)
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, segmentName(1)), d, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			l, err := Open(dir, Options{})
+			if !errors.Is(err, ErrCorrupt) {
+				if l != nil {
+					l.Close()
+					t.Fatalf("Open: err = %v, LastIndex %d; want ErrCorrupt", err, l.LastIndex())
+				}
+				t.Fatalf("Open: err = %v, want ErrCorrupt", err)
+			}
+			// Nothing was cut: the file is as it was found, for a human to look at.
+			if got, _ := os.ReadFile(filepath.Join(dir, segmentName(1))); len(got) != len(d) {
+				t.Fatalf("file cut from %d to %d bytes", len(d), len(got))
+			}
+		})
+	}
+}
+
+// A crash can leave zeros after the last record (space the file system
+// extended but never filled). A record is never zero length, so zeros are
+// not data: they are cut like a torn tail.
+func TestZerosAfterTheLastRecordAreATornTail(t *testing.T) {
+	data, _ := fiveRecordSegment(t)
+	dir := t.TempDir()
+	d := append(append([]byte(nil), data...), make([]byte, 100)...)
+	if err := os.WriteFile(filepath.Join(dir, segmentName(1)), d, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l := mustOpen(t, dir, Options{})
+	defer l.Close()
+	if l.LastIndex() != 5 {
+		t.Fatalf("LastIndex = %d, want 5", l.LastIndex())
+	}
+}
+
+// But a zero length followed by something that is not zeros is damage.
+func TestZeroLengthFollowedByDataIsCorrupt(t *testing.T) {
+	data, _ := fiveRecordSegment(t)
+	dir := t.TempDir()
+	d := append(append([]byte(nil), data...), make([]byte, 20)...)
+	d[len(d)-1] = 7
+	if err := os.WriteFile(filepath.Join(dir, segmentName(1)), d, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(dir, Options{}); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("err = %v, want ErrCorrupt", err)
+	}
+}

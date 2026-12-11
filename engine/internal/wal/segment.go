@@ -83,6 +83,68 @@ type scanResult struct {
 	err       error  // nil, errTorn or errCorrupt: why scanning stopped early
 }
 
+// tornAt decides what the bad record starting at off is. It is a torn
+// write (true: safe to cut) only if the file ends inside it, or
+// exactly at its claimed end: a crash mid-write leaves the last batch
+// short, never followed by more data. Zeros after it count as no data (a
+// file system may extend a file before its bytes land, and a record is
+// never zero length). Anything else is damage (false): cutting there
+// would drop records after it that were synced and acknowledged.
+//
+// (Review fix, stage 6: any bad record in the last segment used to be cut,
+// so one flipped byte in the middle silently dropped acknowledged records,
+// and on a cluster a node could forget entries it had promised the leader.)
+func tornAt(f *os.File, off int64) (bool, error) {
+	st, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	size := st.Size()
+	if size-off < headerSize {
+		return true, nil // the file ends inside the header
+	}
+	var hdr [headerSize]byte
+	if _, err := f.ReadAt(hdr[:], off); err != nil {
+		return false, err
+	}
+	length := int64(binary.LittleEndian.Uint32(hdr[0:4]))
+	switch {
+	case length == 0:
+		zeros, err := allZero(f, off, size)
+		if err != nil {
+			return false, err
+		}
+		return zeros, nil
+	case length > MaxPayload:
+		return false, nil // never written by this log
+	case off+headerSize+length >= size:
+		return true, nil // the file ends inside (or right at the end of) the bad record
+	default:
+		return false, nil // more data follows the bad record
+	}
+}
+
+// allZero reports whether every byte of f from off to size is zero.
+func allZero(f *os.File, off, size int64) (bool, error) {
+	buf := make([]byte, 64<<10)
+	for off < size {
+		n := int64(len(buf))
+		if size-off < n {
+			n = size - off
+		}
+		if _, err := f.ReadAt(buf[:n], off); err != nil {
+			return false, err
+		}
+		for _, b := range buf[:n] {
+			if b != 0 {
+				return false, nil
+			}
+		}
+		off += n
+	}
+	return true, nil
+}
+
 // scanSegment reads every record of the segment at path, calling fn (if not
 // nil) for each good one. A bad record stops the scan and is reported in
 // scanResult.err, not as the returned error. The returned error is for I/O
@@ -114,7 +176,16 @@ func scanSegment(path string, wantFirst uint64, fn func(index uint64, payload []
 			return res, nil
 		}
 		if errors.Is(err, errTorn) || errors.Is(err, errCorrupt) {
-			res.err = err
+			// Whether the bad record is a torn write or damage depends on
+			// what follows it in the file, not on which check failed.
+			torn, err := tornAt(f, res.validSize)
+			if err != nil {
+				return res, err
+			}
+			res.err = errCorrupt
+			if torn {
+				res.err = errTorn
+			}
 			return res, nil
 		}
 		if err != nil {

@@ -43,7 +43,11 @@ type WALStorage struct {
 }
 
 // OpenWALStorage opens (or creates) the storage in dir and reads every
-// entry's term back.
+// entry's term back. A damaged log (a bad record with more after it) is
+// wal.ErrCorrupt and the node does not start: Raft assumes a node never
+// forgets an entry it acknowledged, and cutting at the damage would make
+// it forget (review fix, stage 6). Only a real torn tail is cut, and its
+// entries were never acknowledged: a follower answers after the sync.
 func OpenWALStorage(dir string, opts WALOptions) (*WALStorage, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err

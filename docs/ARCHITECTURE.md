@@ -49,7 +49,7 @@ Dependencies point down only (`workflow` uses `queue` for shared validation and 
 | Acknowledged means on disk | `wal.Append` returns only after `commit` synced its batch (`internal/wal/writer.go`) |
 | Crash mid-write is harmless | length + CRC-32C per record; `wal.Open` cuts a torn tail (`internal/wal/log.go`) |
 | Restart gives the same state | `State.Apply` is pure; `Store.Commit` applies in log order; `Store.Open` replays (`internal/store/`) |
-| Real corruption is not hidden | a bad record before the last segment stops `wal.Open` with `ErrCorrupt` |
+| Real corruption is not hidden | a bad record with more data after it, in any segment, stops `wal.Open` with `ErrCorrupt`; only a file that ends inside a bad record is cut (`tornAt`, `internal/wal/segment.go`) |
 | No two live leases on one job | jobs are picked inside `(*State).lease`, one event at a time (`internal/store/state_queue.go`) |
 | A stale worker cannot finish a re-leased job | `holder` checks attempt (the lease token) and `lease_until > e.At`; requeue never lowers `attempt` |
 | A crashed worker's job comes back | an expired lease is available to the next lease request; on its last attempt it goes dead |
