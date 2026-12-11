@@ -29,7 +29,7 @@ Standard library `net/http` only (Go 1.22+ method patterns). JSON in and out. Er
 
 Endpoints are exactly PRD section 5.5. Additions:
 - `POST /v1/queues/{queue}/lease` takes `wait_ms` (long poll, max 30 s): the server waits until a job may be available or the wait ends.
-- `GET /v1/events` is Server-Sent Events: one `data:` line of JSON per applied event, plus a `cluster` event when roles change (stage 5). `store` exposes a subscribe hook called after each apply; it never blocks Apply (slow subscribers drop events and get a `resync` message).
+- `GET /v1/events` is Server-Sent Events: one `data:` line of JSON per applied event, plus a `cluster` event when roles change (stage 5). `store` exposes a subscribe hook called after each apply; it never blocks Apply (slow subscribers drop events and get a `resync` message). (Changed in stage 5: there is no `cluster` event. The node that loses leadership is usually the one that died, so its stream cannot announce it; role changes are polled from `/v1/cluster` or keellab's `/lab/cluster`.)
 - `GET /v1/stats`: counts per queue and status, dead-letter count.
 - `POST /v1/jobs/{id}/requeue` and `GET /v1/queues/{queue}/dead`: requeue from and list the dead-letter list (PRD 5.2 P1). (Added in stage 2: PRD 5.5 has no path for them.)
 - `/lab/*` endpoints exist only when the node starts with `-lab`.
@@ -39,7 +39,7 @@ Endpoints are exactly PRD section 5.5. Additions:
 - Node 24, ES modules, TypeScript strict. **No runtime dependencies** in `sdk-ts` (uses built-in `fetch`). Dev dependencies: `typescript`, `vitest`.
 - npm workspaces at the repo root: `sdk-ts`, `dashboard`, `examples/order-flow`.
 - SDK surface: `new KeelClient({ urls: string[] })`; `client.submit(queue, payload, opts)`, `client.get(id)`, `client.startWorkflow(def, input, opts)`, `client.getWorkflow(id)`; `defineWorkflow(name, steps)`; `new Worker(client, { queue, concurrency, leaseMs })` with `worker.handle(fn)`, `worker.start()`, `worker.stop()`. Handler receives `{ id, payload, attempt, idempotencyKey }` (the job id when the job was submitted without a key), returns a result or throws. The worker heartbeats at a third of `leaseMs`.
-- Leader following (stage 5): on `421 not leader` with `{"leader": "http://..."}`, or a network error, the client tries the leader / the next URL, with backoff.
+- Leader following (stage 5): on `421 not leader` with `{"leader": "http://..."}`, `503 no_leader`, or a network error, the client tries the leader / the next URL, with backoff. After an unknown outcome (network error once sent, `commit_failed`) it repeats only requests that are safe to repeat (see 05-cluster.md).
 
 ## 5. Workflows (stage 3)
 
@@ -52,10 +52,10 @@ Endpoints are exactly PRD section 5.5. Additions:
 
 ## 6. Cluster (stage 5)
 
-- Own Raft: leader election, log replication, commit index, follower catch-up. No membership changes, no snapshots shipped (P1). 3 nodes, fixed peer list from flags.
+- Own Raft: leader election, log replication, commit index, follower catch-up. No membership changes, no snapshots shipped (P1). 3 nodes, fixed peer list from flags. Plus check quorum: a leader that cannot hear a majority steps down. (Added in stage 5: without it a cut-off leader stays "leader" forever and accepts writes that can never commit. See [05-cluster.md](05-cluster.md).)
 - Raft log stored with `wal` (each record = term + event bytes). `wal` gains: read record N, delete everything after index N (needed when a follower's log conflicts). Term and vote stored in a small file written atomically (write temp, sync, rename).
-- **`store.Commit` goes through Raft**: propose → replicate → committed on a majority → applied on every node in log order. A follower refuses client writes with `421` and the leader's address.
-- Node-to-node transport: HTTP+JSON on the same port, under `/raft/*`.
+- **`store.Commit` goes through Raft on a cluster** (`keeld -peers`): propose → replicate → committed on a majority → applied on every node in log order. A follower refuses client writes, and the reads clients act on (`GET` job, workflow, dead list), with `421` and the leader's address; with no serving leader every node answers `503 no_leader`. `/v1/cluster`, `/v1/stats` and `/v1/events` are node-local views served by every node. Without `-peers`, `keeld` keeps the single-node path (stage 1–4 behaviour unchanged). (Changed in stage 5: "goes through Raft" everywhere would have changed every earlier stage's timing for nothing; and a follower answering reads from its own state could show a job as missing that the leader already acknowledged.)
+- Node-to-node transport: HTTP+JSON on the same port, under `/raft/*`: one-way messages (`POST /raft/message`; a reply is a message the other way) and `GET /raft/status`. (Changed in stage 5 from request/reply RPCs: one-way messages make drop, delay and partition one rule each, in the simulation and over HTTP.)
 - `internal/chaos`: switches checked by the transport (drop messages to or from given peers) and by the node (slow disk). Turned on through `/lab/*`.
 - `cmd/keellab`: starts 3 `keeld` processes, can kill (process kill), restart, cut network and heal (via each node's `/lab/partition`). Serves the dashboard's built files and a small lab API the dashboard calls.
 - Tests: deterministic simulation (fake clock, fake network, seeded random) for election, replication, partition, lagging follower; plus a real 3-process test.
