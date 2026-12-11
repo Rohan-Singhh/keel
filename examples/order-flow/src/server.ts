@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { KeelClient } from "@keel/sdk";
 import type { LoadGenerator } from "./load.js";
 import type { OrdersLog } from "./orders.js";
-import { placeOrder } from "./shop.js";
+import { placeOrder, UnconfirmedOrderError } from "./shop.js";
 import { verify } from "./verify.js";
 
 export interface AppDeps {
@@ -65,8 +65,17 @@ async function route(deps: AppDeps, files: Map<string, Buffer>, req: IncomingMes
   switch (key) {
     case "POST /orders": {
       const body = await readBody(req);
-      const order = await placeOrder(deps.client, deps.orders, { outOfStock: body.outOfStock === true });
-      return sendJSON(res, 201, { order });
+      try {
+        const order = await placeOrder(deps.client, deps.orders, { outOfStock: body.outOfStock === true });
+        return sendJSON(res, 201, { order });
+      } catch (err) {
+        // On record, but the cluster never answered: it may still go
+        // through. The page says so instead of "failed".
+        if (err instanceof UnconfirmedOrderError) {
+          return sendJSON(res, 503, { error: err.message, code: "unconfirmed", orderId: err.orderId });
+        }
+        throw err;
+      }
     }
     case "GET /orders":
       return sendJSON(res, 200, { orders: await recentOrders(deps) });
@@ -91,10 +100,14 @@ async function route(deps: AppDeps, files: Map<string, Buffer>, req: IncomingMes
   throw new HttpError(404, `no route for ${key}`);
 }
 
-/** The newest orders with their workflow's state, for the shop page. */
+/**
+ * The newest orders with their workflow's state, for the shop page. An
+ * order whose start has not been answered yet shows as "submitting".
+ */
 async function recentOrders(deps: AppDeps) {
   return Promise.all(
     deps.orders.recent(20).map(async (o) => {
+      if (o.workflowId === undefined) return { ...o, status: "submitting", steps: [] };
       try {
         const w = await deps.client.getWorkflow(o.workflowId);
         return {

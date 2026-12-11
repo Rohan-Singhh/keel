@@ -31,7 +31,9 @@ describe("tally", () => {
     ];
     const report = tally(orders, statuses, { ...noEffects, effects });
     expect(report).toEqual({
+      placed: 6,
       submitted: 6,
+      failedSubmits: 0,
       completed: 1,
       compensated: 1,
       lost: 4,
@@ -99,6 +101,21 @@ describe("tally", () => {
     const effects = [...eff("c", "charge"), { key: "other", effect: "charge", orderId: "c", at: 0 }];
     const r = tally([order("c")], new Map([["w-c", done("running")]]), { ...noEffects, effects });
     expect(r).toMatchObject({ unfinished: 1, duplicated: 1 });
+  });
+
+  it("reports an order whose start never reached the node as a failed submit, not lost", () => {
+    const intent = { orderId: "x", at: 0 }; // no workflow: the start was never answered, and none exists
+    const r = tally([order("a"), intent], new Map([["w-a", done("completed")]]), {
+      ...noEffects,
+      effects: eff("a", "charge", "reserve", "email", "courier"),
+    });
+    expect(r).toMatchObject({ placed: 2, submitted: 1, failedSubmits: 1, completed: 1, lost: 0, missingWorkflows: 0 });
+  });
+
+  it("counts effects of a failed submit as stray: nothing should have run", () => {
+    const intent = { orderId: "x", at: 0 };
+    const r = tally([intent], new Map(), { ...noEffects, effects: eff("x", "charge") });
+    expect(r).toMatchObject({ failedSubmits: 1, strayEffects: 1, lost: 0 });
   });
 
   it("flags effects for orders that were never submitted", () => {

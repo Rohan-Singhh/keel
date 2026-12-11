@@ -25,6 +25,7 @@ const statusWords = {
   compensating: "Refunding",
   compensated: "Refunded",
   unknown: "Unknown",
+  submitting: "Waiting for the cluster",
 };
 
 form.addEventListener("submit", async (event) => {
@@ -39,6 +40,11 @@ form.addEventListener("submit", async (event) => {
       body: JSON.stringify({ outOfStock: form.elements.outOfStock.checked }),
     });
     const body = await res.json();
+    if (res.status === 503 && body.code === "unconfirmed") {
+      message.textContent = `Order ${body.orderId} is on record, but the cluster has not confirmed it yet. It may still go through.`;
+      await refresh();
+      return;
+    }
     if (!res.ok) throw new Error(body.error || `the app answered ${res.status}`);
     message.textContent = `Order ${body.order.orderId} placed.`;
     await refresh();

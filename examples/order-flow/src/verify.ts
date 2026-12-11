@@ -3,12 +3,24 @@
 
 import { KeelError, type KeelClient, type Workflow } from "@keel/sdk";
 import { readEffects, type EffectsReport } from "./effects.js";
-import { EXPECTED_EFFECTS } from "./order.js";
+import { EXPECTED_EFFECTS, orderWorkflow } from "./order.js";
 import type { OrderRecord } from "./orders.js";
 
 export interface VerifyReport {
-  /** Orders whose startWorkflow succeeded. */
+  /** Orders the shop wrote down (each before its first start attempt). */
+  placed: number;
+  /**
+   * Placed orders whose workflow exists on the node: confirmed by the
+   * start's answer, or found by idempotency key when the answer was lost.
+   * The counts below are about these.
+   */
   submitted: number;
+  /**
+   * Placed orders whose start never reached the log: no answer within the
+   * retry window, and no workflow under their key when the checker ran.
+   * The customer was told the order failed; nothing ran. Not lost.
+   */
+  failedSubmits: number;
   /** Workflow completed, and exactly the four effects recorded, once each. */
   completed: number;
   /**
@@ -33,7 +45,7 @@ export interface VerifyReport {
   missingEffects: number; // finished, but an expected effect is not in the file
   /** Finished orders with every expected effect but also extra ones (counted in duplicated). Neither completed nor lost. */
   extraEffects: number;
-  /** Effect lines for an order id that is not in the orders file. */
+  /** Effect lines for an order id that is not in the orders file, or whose start never happened. */
   strayEffects: number;
   /** Leases that expired before their worker acked (a worker died or stalled). */
   redeliveries: number;
@@ -84,6 +96,8 @@ export function tally(
   orders: OrderRecord[],
   workflows: Map<string, WorkflowSummary | undefined>,
   effects: EffectsReport,
+  /** Unconfirmed orders whose lookup by key kept failing: unknown, so counted as missing (lost), never dropped. */
+  lookupFailed: ReadonlySet<string> = new Set(),
 ): VerifyReport {
   // How many times each effect happened for each order, whatever its key:
   // a second charge under a different key is still a second charge.
@@ -93,8 +107,11 @@ export function tally(
     perOrder.set(e.effect, (perOrder.get(e.effect) ?? 0) + 1);
     counts.set(e.orderId, perOrder);
   }
+  const started = orders.filter((o) => o.workflowId !== undefined || lookupFailed.has(o.orderId));
   const r: VerifyReport = {
-    submitted: orders.length,
+    placed: orders.length,
+    submitted: started.length,
+    failedSubmits: orders.length - started.length,
     completed: 0,
     compensated: 0,
     lost: 0,
@@ -108,14 +125,14 @@ export function tally(
     redeliveries: 0,
     badLines: effects.badLines,
   };
-  const known = new Set(orders.map((o) => o.orderId));
+  const known = new Set(started.map((o) => o.orderId));
   for (const [orderId, perOrder] of counts) {
     if (!known.has(orderId)) for (const n of perOrder.values()) r.strayEffects += n;
   }
 
-  for (const o of orders) {
+  for (const o of started) {
     const have = counts.get(o.orderId) ?? new Map<string, number>();
-    const w = workflows.get(o.workflowId);
+    const w = o.workflowId === undefined ? undefined : workflows.get(o.workflowId);
     const want = w === undefined ? undefined : expectedCounts(w.status, have);
 
     if (w === undefined || want === undefined) {
@@ -144,26 +161,68 @@ export function tally(
   return r;
 }
 
+/** What the checker needs from a client (tests pass a fake node). */
+export type CheckClient = Pick<KeelClient, "getWorkflow" | "findWorkflow">;
+
 /**
- * Waits up to waitMs for every submitted order's workflow to finish, then
- * tallies. Workflows already finished are not fetched again.
+ * Looks up, by idempotency key, the workflow of every order whose start
+ * was never answered; then waits up to waitMs for every submitted order's
+ * workflow to finish, and tallies. Workflows already finished are not
+ * fetched again.
  */
-export async function verify(client: KeelClient, orders: OrderRecord[], effectsPath: string, waitMs: number): Promise<VerifyReport> {
+export async function verify(client: CheckClient, placed: OrderRecord[], effectsPath: string, waitMs: number): Promise<VerifyReport> {
   const deadline = Date.now() + waitMs;
+  const { orders, lookupFailed } = await resolveUnconfirmed((key) => client.findWorkflow(orderWorkflow.name, key), placed);
+  const ids = orders.flatMap((o) => (o.workflowId === undefined ? [] : [o.workflowId]));
   const workflows = new Map<string, WorkflowSummary | undefined>();
   const final = new Set(["completed", "compensated", "failed"]);
   for (;;) {
-    const open = orders.filter((o) => !final.has(workflows.get(o.workflowId)?.status ?? ""));
-    await mapLimit(open, 16, async (o) => {
-      const s = await fetchSummary((id) => client.getWorkflow(id), o.workflowId);
+    const open = ids.filter((id) => !final.has(workflows.get(id)?.status ?? ""));
+    await mapLimit(open, 16, async (id) => {
+      const s = await fetchSummary((id) => client.getWorkflow(id), id);
       // A fetch that still failed must not wipe a status already seen.
-      if (s !== undefined || !workflows.has(o.workflowId)) workflows.set(o.workflowId, s);
+      if (s !== undefined || !workflows.has(id)) workflows.set(id, s);
     });
-    const stillOpen = orders.some((o) => !final.has(workflows.get(o.workflowId)?.status ?? ""));
+    const stillOpen = ids.some((id) => !final.has(workflows.get(id)?.status ?? ""));
     if (!stillOpen || Date.now() >= deadline) break;
     await new Promise((r) => setTimeout(r, 250));
   }
-  return tally(orders, workflows, readEffects(effectsPath));
+  return tally(orders, workflows, readEffects(effectsPath), lookupFailed);
+}
+
+/**
+ * Fills in the workflow id of orders whose start was never answered, by
+ * looking the workflow up under the order id (its idempotency key). One
+ * that is not found stays without a workflow: a failed submit. One whose
+ * lookup keeps failing is reported in lookupFailed.
+ */
+export async function resolveUnconfirmed(
+  find: (key: string) => Promise<Workflow | undefined>,
+  orders: OrderRecord[],
+  opts: { tries: number; gapMs: number } = { tries: 3, gapMs: 200 },
+): Promise<{ orders: OrderRecord[]; lookupFailed: Set<string> }> {
+  const out = orders.map((o) => ({ ...o }));
+  const lookupFailed = new Set<string>();
+  await mapLimit(
+    out.filter((o) => o.workflowId === undefined),
+    16,
+    async (o) => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const w = await find(o.orderId);
+          if (w !== undefined) o.workflowId = w.id;
+          return;
+        } catch {
+          if (attempt >= opts.tries) {
+            lookupFailed.add(o.orderId);
+            return;
+          }
+          await new Promise((r) => setTimeout(r, opts.gapMs * attempt));
+        }
+      }
+    },
+  );
+  return { orders: out, lookupFailed };
 }
 
 /**

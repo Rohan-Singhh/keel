@@ -21,3 +21,14 @@ export function effectsVerdict(r: VerifyReport): EffectsVerdict {
   if (r.badLines > 0) problems.push(`${plural(r.badLines, "unreadable line", "unreadable lines")} in the effects file`);
   return { state: r.duplicated === 0 && problems.length === 0 ? "good" : "bad", problems };
 }
+
+/**
+ * Orders whose start never reached the cluster: the shop gave up waiting
+ * for an answer and no workflow exists under their key. Not lost (nothing
+ * ran, and the customer was told), but never silently dropped either.
+ */
+export function failedSubmitsNote(r: VerifyReport): string | undefined {
+  if (r.failedSubmits === 0) return undefined;
+  const one = r.failedSubmits === 1;
+  return `${plural(r.failedSubmits, "order", "orders")} never reached the cluster (not lost: ${one ? "it" : "they"} never ran)`;
+}

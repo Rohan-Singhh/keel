@@ -114,7 +114,12 @@ export interface LoadStatus {
 
 /** POST /shop/load/verify (the order app's checker). */
 export interface VerifyReport {
+  /** Orders the shop wrote down, each before its first start attempt. */
+  placed: number;
+  /** Placed orders whose workflow exists; the other counts are about these. */
   submitted: number;
+  /** Placed orders whose start never reached the cluster (nothing ran). Not lost. */
+  failedSubmits: number;
   completed: number;
   compensated: number;
   lost: number;
@@ -132,7 +137,8 @@ export interface VerifyReport {
 /** One row of GET /shop/orders. */
 export interface OrderSummary {
   orderId: string;
-  workflowId: string;
+  /** Unset while the cluster has not confirmed the order's start. */
+  workflowId?: string;
   at: number;
 }
 

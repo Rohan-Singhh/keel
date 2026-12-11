@@ -4,7 +4,7 @@ export interface LoadStatus {
   running: boolean;
   /** Orders placed in the current (or last) run. */
   submitted: number;
-  /** Placements that failed after retries (the node was down, for example). */
+  /** Placements with no answer within the retry window (15 s), or refused. Each is still in the orders file; the checker decides what became of it. */
   failed: number;
   total: number;
   perSecond: number;

@@ -19,6 +19,25 @@ describe("loadSnapshot", () => {
   });
 });
 
+// Stage 6: the shop lists an order before the cluster confirmed it; such an
+// order has no workflow to read yet.
+describe("loadSnapshot with an unconfirmed order", () => {
+  it("reads workflows only for orders that have one", async () => {
+    const asked: string[] = [];
+    const keel = {
+      stats: async () => ({ applied_index: 7 }),
+      workflow: async (id: string) => {
+        asked.push(id);
+        return { id };
+      },
+    } as unknown as KeelApi;
+    const shop = { orders: async () => [{ orderId: "o1", workflowId: "wf-1", at: 0 }, { orderId: "o2", at: 0 }] } as unknown as ShopApi;
+    const snap = await loadSnapshot(keel, shop, new AbortController().signal);
+    expect(asked).toEqual(["wf-1"]);
+    expect(snap.workflows).toHaveLength(1);
+  });
+});
+
 // Review fix (stage 4): two polls in flight could answer out of order, and
 // the older answer overwrote the newer one.
 describe("latestOnly", () => {

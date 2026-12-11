@@ -31,7 +31,8 @@ export async function loadSnapshot(keel: KeelApi, shop: ShopApi, outer: AbortSig
   const signal = AbortSignal.any([outer, AbortSignal.timeout(timeoutMs)]);
   const stats = await keel.stats(signal);
   const orders = await shop.orders(signal).catch(() => []);
-  const reads = await Promise.allSettled(orders.map((o) => keel.workflow(o.workflowId, signal)));
+  const ids = orders.flatMap((o) => (o.workflowId === undefined ? [] : [o.workflowId])); // unconfirmed orders have none yet
+  const reads = await Promise.allSettled(ids.map((id) => keel.workflow(id, signal)));
   const workflows = reads.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
   return { applied: stats.applied_index, workflows };
 }
