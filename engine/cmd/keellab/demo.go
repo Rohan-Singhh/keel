@@ -112,8 +112,10 @@ func build(ctx context.Context, root string, out io.Writer) error {
 	return nil
 }
 
-// goBinary is $GO, else the go next to the toolchain that built keellab
-// when it exists, else the Windows default install, else go on PATH.
+// goBinary is $GO, else go on PATH, else the go of the toolchain that built
+// keellab when it still exists, else the default install (Program Files on
+// Windows, /usr/local/go elsewhere), else plain "go". The fallbacks matter
+// under systemd, whose PATH does not include /usr/local/go/bin.
 func goBinary() string {
 	if g := os.Getenv("GO"); g != "" {
 		return g
@@ -121,11 +123,17 @@ func goBinary() string {
 	if p, err := exec.LookPath("go"); err == nil {
 		return p
 	}
-	if g := filepath.Join(runtime.GOROOT(), "bin", exe("go")); fileExists(g) {
-		return g
+	if root := runtime.GOROOT(); root != "" {
+		if g := filepath.Join(root, "bin", exe("go")); fileExists(g) {
+			return g
+		}
 	}
-	if w := "C:/Program Files/Go/bin/go.exe"; runtime.GOOS == "windows" && fileExists(w) {
-		return w
+	def := "/usr/local/go/bin/go"
+	if runtime.GOOS == "windows" {
+		def = "C:/Program Files/Go/bin/go.exe"
+	}
+	if fileExists(def) {
+		return def
 	}
 	return "go"
 }
