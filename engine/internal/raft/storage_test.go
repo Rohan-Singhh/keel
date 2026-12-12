@@ -137,3 +137,65 @@ func TestHardStateDamagedFileIsAnError(t *testing.T) {
 		t.Fatal("a damaged state.json must not load as an empty state")
 	}
 }
+
+// Recent entries are served from memory: the leader reads every new entry
+// to send it and every node reads it again to apply it, and opening a
+// segment file per read cost milliseconds on Windows (stage 6 benchmark:
+// a three-node cluster took about 9 ms per write, about 0.2 ms with the
+// entries in memory). Older entries still come from disk, and the memory
+// copy follows truncation.
+func TestWALStorageServesRecentEntriesFromMemory(t *testing.T) {
+	dir := t.TempDir()
+	s := openWAL(t, dir)
+	var all []Entry
+	for i := uint64(1); i <= 10; i++ {
+		e := Entry{Index: i, Term: 1, Data: []byte(fmt.Sprintf("e%d", i))}
+		all = append(all, e)
+		if err := s.Append([]Entry{e}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := s.diskReads.Load()
+	if got, _ := s.Entries(3, 10); fmt.Sprint(got) != fmt.Sprint(all[2:10]) {
+		t.Fatalf("entries 3..10: %v", got)
+	}
+	if n := s.diskReads.Load() - before; n != 0 {
+		t.Fatalf("%d disk reads for entries just appended", n)
+	}
+
+	// Truncate and append a new term: the memory copy must follow.
+	if err := s.TruncateAfter(5); err != nil {
+		t.Fatal(err)
+	}
+	repl := []Entry{{Index: 6, Term: 2, Data: []byte("x6")}, {Index: 7, Term: 2, Data: []byte("x7")}}
+	if err := s.Append(repl); err != nil {
+		t.Fatal(err)
+	}
+	want := append(append([]Entry(nil), all[:5]...), repl...)
+	if got, _ := s.Entries(1, 7); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("after truncate: %v", got)
+	}
+
+	// Past the memory window, entries come from disk, correctly.
+	var big []Entry
+	for i := uint64(8); i < 8+walCacheEntries+10; i++ {
+		big = append(big, Entry{Index: i, Term: 2, Data: []byte(fmt.Sprintf("b%d", i))})
+	}
+	if err := s.Append(big); err != nil {
+		t.Fatal(err)
+	}
+	before = s.diskReads.Load()
+	if got, _ := s.Entries(1, 9); fmt.Sprint(got) != fmt.Sprint(append(want, big[:2]...)) {
+		t.Fatalf("old entries: %v", got)
+	}
+	if s.diskReads.Load() == before {
+		t.Fatal("entries older than the memory window did not come from disk")
+	}
+
+	// And after a reopen (nothing in memory) everything is still there.
+	s.Close()
+	r := openWAL(t, dir)
+	if got, _ := r.Entries(5, 8); fmt.Sprint(got) != fmt.Sprint([]Entry{all[4], repl[0], repl[1], big[0]}) {
+		t.Fatalf("after reopen: %v", got)
+	}
+}

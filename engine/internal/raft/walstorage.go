@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Rohan-Singhh/keel/engine/internal/wal"
@@ -30,17 +31,32 @@ type WALOptions struct {
 // The wal's own index is the Raft index, so nothing else needs storing.
 // Every entry's term is also kept in memory (8 bytes per entry), because
 // votes, the consistency check and the commit rule ask for terms all the
-// time; entry data is read from the wal only to send or apply it.
+// time. The newest entries (up to walCacheEntries, walCacheBytes of data)
+// are kept in memory too: the leader reads each new entry to send it and
+// every node reads it again to apply it, and a read from the wal opens the
+// segment file, which cost milliseconds per read on Windows (stage 6
+// benchmark). Older entries, wanted only by a follower far behind, are
+// read from the wal.
 type WALStorage struct {
 	dir  string
 	opts WALOptions
 	log  *wal.Log
 
-	mu    sync.RWMutex // guards terms, term, vote (Node is serialised; tests read alongside)
-	terms []uint64     // terms[i] is the term of entry i+1
-	term  uint64
-	vote  string
+	mu        sync.RWMutex // guards terms, term, vote, tail (Node is serialised; tests read alongside)
+	terms     []uint64     // terms[i] is the term of entry i+1
+	term      uint64
+	vote      string
+	tail      []Entry // the newest entries, ending at the last index; empty after Open
+	tailBytes int
+
+	diskReads atomic.Int64 // Entries calls that went to the wal (tests)
 }
+
+// The memory window for recent entries.
+const (
+	walCacheEntries = 4096
+	walCacheBytes   = 32 << 20
+)
 
 // OpenWALStorage opens (or creates) the storage in dir and reads every
 // entry's term back. A damaged log (a bad record with more after it) is
@@ -115,6 +131,15 @@ func (s *WALStorage) Term(i uint64) (uint64, error) {
 }
 
 func (s *WALStorage) Entries(lo, hi uint64) ([]Entry, error) {
+	s.mu.RLock()
+	if len(s.tail) > 0 && lo >= s.tail[0].Index && hi <= s.tail[len(s.tail)-1].Index && lo <= hi {
+		first := s.tail[0].Index
+		out := append([]Entry(nil), s.tail[lo-first:hi-first+1]...)
+		s.mu.RUnlock()
+		return out, nil
+	}
+	s.mu.RUnlock()
+	s.diskReads.Add(1)
 	recs, err := s.log.Read(lo, hi)
 	if err != nil {
 		return nil, err
@@ -151,6 +176,16 @@ func (s *WALStorage) Append(entries []Entry) error {
 	s.mu.Lock()
 	for _, e := range entries {
 		s.terms = append(s.terms, e.Term)
+		s.tail = append(s.tail, e)
+		s.tailBytes += len(e.Data)
+	}
+	drop := 0
+	for len(s.tail)-drop > walCacheEntries || (s.tailBytes > walCacheBytes && len(s.tail)-drop > 1) {
+		s.tailBytes -= len(s.tail[drop].Data)
+		drop++
+	}
+	if drop > 0 {
+		s.tail = append([]Entry(nil), s.tail[drop:]...)
 	}
 	s.mu.Unlock()
 	return nil
@@ -166,6 +201,14 @@ func (s *WALStorage) TruncateAfter(i uint64) error {
 	}
 	s.mu.Lock()
 	s.terms = s.terms[:i]
+	if len(s.tail) > 0 && i < s.tail[0].Index {
+		s.tail, s.tailBytes = nil, 0
+	} else if len(s.tail) > 0 {
+		for _, e := range s.tail[i-s.tail[0].Index+1:] {
+			s.tailBytes -= len(e.Data)
+		}
+		s.tail = s.tail[:i-s.tail[0].Index+1]
+	}
 	s.mu.Unlock()
 	return nil
 }
