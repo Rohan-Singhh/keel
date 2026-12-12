@@ -2,7 +2,12 @@
 
 import type { ChangeFrame, JobView, WorkflowView } from "../api/types.ts";
 
-export type Tone = "info" | "good" | "warn" | "bad";
+/**
+ * The colour of an entry's dot in the log: info (grey), motion (amber: a
+ * step started), good (navy: done), warn (amber: a retry or a refusal),
+ * bad (red: failed for good).
+ */
+export type Tone = "info" | "motion" | "good" | "warn" | "bad";
 
 export interface Description {
   text: string;
@@ -42,7 +47,7 @@ export function describe(f: ChangeFrame): Description | null {
       const leased = (f.jobs ?? []).map((j) => stepText(f, j, j.attempt > 1 ? `started, try ${j.attempt}` : "started"));
       if (buried.length > 0) return { text: buried.join("; "), tone: "bad" };
       if (leased.length === 0) return null;
-      return { text: leased.length === 1 ? leased[0]! : `${leased.length} jobs started from ${f.queue ?? "a queue"}`, tone: "info" };
+      return { text: leased.length === 1 ? leased[0]! : `${leased.length} jobs started from ${f.queue ?? "a queue"}`, tone: "motion" };
     }
     case "job_acked":
       return f.job ? { text: stepText(f, f.job, f.job.compensation ? "undone" : "done"), tone: "good" } : null;

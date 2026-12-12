@@ -15,7 +15,7 @@ group("describe", () => {
     });
     expect(describe(f("lease_requested", { jobs: [step(0, 2, { worker: "w-9" })], workflows: [{ ...order, steps: [{ index: 0, kind: "task", name: "charge", status: "running" }] }] }))).toEqual({
       text: "charge started, try 2, o-1",
-      tone: "info",
+      tone: "motion", // amber in the log: the step is in motion
     });
   });
 
