@@ -3,19 +3,26 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
   <title>Keel shop</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%2310202a' d='M2 6h16l-5.5 6H7.5zM9 12h2v5H9z'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%230e2433' d='M2 6h16l-5.5 6H7.5zM9 12h2v5H9z'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="/shop.css">
   <script src="/shop.js" defer></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6h16l-5.5 6H7.5z"/><path d="M9 12h2v5H9z"/></svg>
-      <span class="brand-name">Keel</span>
-      <span class="brand-page">Shop</span>
+    <div class="topbar-inner">
+      <div class="brand">
+        <svg class="mark" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6h16l-5.5 6H7.5z"/><path d="M9 12h2v5H9z"/></svg>
+        <span class="brand-name">Keel</span>
+        <span class="brand-page">Shop</span>
+      </div>
+      <span class="topbar-note">Demo store. No real cards are charged.</span>
+      <a id="control-room" class="topbar-link" href="http://127.0.0.1:5173/">Open the control room</a>
     </div>
-    <span class="topbar-note">Demo store. No real cards are charged.</span>
   </header>
 
   <main class="page">
@@ -68,11 +75,13 @@
         </svg>
       </figure>
 
-      <div class="product-head">
-        <h1 id="product-name">Keel mug</h1>
-        <p class="price">$18.00</p>
+      <div class="product-info">
+        <div class="product-head">
+          <h1 id="product-name">Keel mug</h1>
+          <p class="price"><span class="visually-hidden">Price: </span>$18.00</p>
+        </div>
+        <p class="blurb">Stoneware, 350 ml, glazed in harbour navy. Each order runs as a Keel workflow: charge the card, reserve stock, send the email, book the courier.</p>
       </div>
-      <p class="blurb">Stoneware, 350 ml, glazed in harbour navy. Each order runs as a Keel workflow: charge the card, reserve stock, send the email, book the courier.</p>
 
       <form id="order-form">
         <button type="submit" id="place"><span class="spinner" aria-hidden="true"></span><span class="label">Place order</span></button>

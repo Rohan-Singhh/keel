@@ -9,6 +9,10 @@ const list = document.getElementById("order-list");
 const empty = document.getElementById("empty");
 const ordersError = document.getElementById("orders-error");
 
+// The control room runs on port 5173 of the same machine (npm run demo and
+// npm run demo:one both put it there).
+document.getElementById("control-room").href = `${location.protocol}//${location.hostname}:5173/`;
+
 // The app answers a placement only once the cluster has (it retries for up
 // to 15 s while a leader is elected). After this long without an answer,
 // the page says it is retrying rather than just "placing".
@@ -37,7 +41,7 @@ const statusWords = {
 
 let newestPlaced = ""; // the order this page just placed, marked once in the list
 
-/** Shows one state in the status block: placing, retrying, placed, unconfirmed or error. */
+/** Shows one state in the status block: placing, retrying, placed, out of stock, unconfirmed or error. */
 function show(kind, title, body) {
   status.dataset.kind = kind;
   status.querySelector(".status-title").textContent = title;
@@ -47,6 +51,7 @@ function show(kind, title, body) {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  const outOfStock = form.elements.outOfStock.checked; // as it was when the order was placed
   button.disabled = true;
   buttonLabel.textContent = "Placing order…";
   show("placing", "Placing your order", "Saving it, then starting its workflow on the cluster.");
@@ -61,7 +66,7 @@ form.addEventListener("submit", async (event) => {
     const res = await fetch("/orders", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ outOfStock: form.elements.outOfStock.checked }),
+      body: JSON.stringify({ outOfStock }),
     });
     const body = await res.json().catch(() => ({}));
     if (res.status === 503 && body.code === "unconfirmed") {
@@ -75,8 +80,15 @@ form.addEventListener("submit", async (event) => {
       throw new Error(body.error || `the shop server answered ${res.status}`);
     } else {
       newestPlaced = body.order.orderId;
-      const refund = form.elements.outOfStock.checked ? " It will run out of stock and the charge will be refunded." : "";
-      show("placed", "Order placed", `Order ${body.order.orderId} is on its way. Follow its four steps under Your orders.${refund}`);
+      if (outOfStock) {
+        show(
+          "out-of-stock",
+          "Order placed, out of stock",
+          `Order ${body.order.orderId} will not find stock, so its charge will be refunded. Follow its steps under Your orders.`,
+        );
+      } else {
+        show("placed", "Order placed", `Order ${body.order.orderId} is on its way. Follow its four steps under Your orders.`);
+      }
     }
     refresh(); // not awaited: the list can be slow while the cluster is down
   } catch (err) {
