@@ -14,7 +14,7 @@ Machine: [README.md](README.md) (i5-11260H, NVMe SSD, Windows 11, Go 1.27.4, Nod
 | 3-node submit over HTTP (Raft), 64 clients | 1,450 to 1,670 jobs/s | |
 | End-to-end order workflows, 3 nodes, no faults | 162 to 224 orders/s | |
 | Replay of a 1,000,000-record log (136 MB) | 2.46 to 2.64 s | under 5 s: met |
-| Leader killed until a new leader acknowledged a write | 468 to 815 ms, median 615 ms (20 runs) | under 2 s: met |
+| Leader killed until a new leader acknowledged a write | 468 to 815 ms, median 604.5 ms (20 runs) | under 2 s: met |
 
 ## Submit throughput: `keellab bench`
 
@@ -96,10 +96,14 @@ Kill the leader (process kill), then time until another node serves and until a 
 
 | | min | median | max |
 |---|---|---|---|
-| new leader serving | 470 ms | 605 ms | 817 ms |
-| first write acknowledged | 468 ms | 615 ms | 815 ms |
+| new leader seen serving | 470 ms | 600 ms | 817 ms |
+| first write acknowledged | 468 ms | 604.5 ms | 815 ms |
 
 Every run: 815, 650, 649, 622, 488, 518, 554, 468, 625, 588, 502, 542, 640, 682, 537, 518, 657, 615, 594, 619 ms (first write acknowledged). Stage 5's 30 runs gave 0.48 to 1.14 s, median about 0.65 s. Most of it is the election timeout. A time just under 500 ms is possible because a follower's timer may already have been running when the leader died.
+
+**Medians.** `keellab failover` printed 605 and 615 ms: for an even number of runs it took the upper of the two middle values. The medians above are the mean of the middle two (600 and 604.5 ms), and the tool now computes them that way. Stage 5's "about 0.65 s" over 30 runs was taken the same way, so it reads slightly high.
+
+**Why "serving" can come after the first write.** The first write's time is measured directly: from the kill until the client's write is acknowledged. "Serving" is when keellab's own poll (every 10 ms, one HTTP status request to each node, times kept in whole milliseconds) first saw the new leader serving, so it trails the real moment by up to a poll and a request. In 12 of the 20 runs the write was acknowledged before the poll noticed; the largest gap was 8 ms. Treat the write column as the failover time; the tool now labels the other one "seen serving".
 
 ## The log alone: `keelctl bench`
 

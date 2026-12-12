@@ -2,7 +2,7 @@
 
 A durable job queue and workflow engine, written from scratch in Go, with its own Raft, a TypeScript SDK and a live control room.
 
-Apps hand Keel work ("charge this card, then reserve stock, then send the email"). Keel writes every step to its own log on disk before doing it, replicates the log to three nodes, hands the work to workers, retries failures, and resumes from the exact step where it stopped after a crash or a lost leader. It exists to learn how systems like Kafka (the log), SQS (the queue), Temporal (the workflows) and etcd (the replication) keep their promises, by building a small one and then trying to break it: 60,000 orders through five chaos runs that kill and cut nodes and kill workers, with no order lost and no side effect done twice. Delivery is at-least-once; with the idempotency key every job carries, a handler makes each effect happen once (at-least-once + idempotency = effectively-once).
+Apps hand Keel work ("charge this card, then reserve stock, then send the email"). Keel writes every step to its own log on disk before doing it, replicates the log to three nodes, hands the work to workers, retries failures, and resumes from the exact step where it stopped after a crash or a lost leader. It exists to learn how systems like Kafka (the log), SQS (the queue), Temporal (the workflows) and etcd (the replication) keep their promises, by building a small one and then trying to break it: 70,000 orders through six chaos runs that kill and cut nodes and kill workers, with no order lost and no side effect done twice. Delivery is at-least-once; with the idempotency key every job carries, a handler makes each effect happen once (at-least-once + idempotency = effectively-once).
 
 Keel is a learning project, not meant for production use. What it does not do: [docs/LIMITS.md](docs/LIMITS.md).
 
@@ -33,8 +33,8 @@ One laptop (i5-11260H, NVMe SSD, Windows 11), fsync on, 2026-12-12; every proces
 
 | What | Measured | PRD target |
 |---|---|---|
-| Chaos runs: 5 runs, 60,000 orders, 44 leader kills, 9 majority losses, 52 node cuts, 170 worker kills | **lost 0, duplicated 0** in every run ([chaos.md](docs/results/chaos.md)) | 0 and 0 |
-| Leader killed until a new leader acknowledged a write | 468 to 815 ms, median 615 ms (20 runs) | under 2 s |
+| Chaos runs: 6 runs, 70,000 orders, 54 leader kills, 10 majority losses, 56 node cuts, 198 worker kills | **lost 0, duplicated 0** in every run; one in-stock order refunded after a step ran out of attempts ([chaos.md](docs/results/chaos.md)) | 0 and 0 |
+| Leader killed until a new leader acknowledged a write | 468 to 815 ms, median 604.5 ms (20 runs) | under 2 s |
 | Submit over HTTP, one node, 8 clients (64 clients) | 8,600 to 12,100 jobs/s (23,000 to 40,900) | 5,000+ jobs/s |
 | Submit over HTTP, three nodes with Raft, 8 clients | 1,400 to 1,600 jobs/s | none set |
 | Order workflows end to end (shop, workers, 3 nodes), no faults | 162 to 224 orders/s | none set |
@@ -59,8 +59,8 @@ No snapshots (restart replays the whole log), no membership changes, reads can b
 ## Run the tests
 
 ```sh
-cd engine && go vet ./... && go test ./... -count=1     # 216 Go tests: wal crash test, Raft simulation (400 schedules), real-process failover
-cd .. && npm install && npm test --workspaces --if-present   # SDK 37, order app 39, control room 62 (they build and start real keeld)
+cd engine && go vet ./... && go test ./... -count=1     # 221 Go tests: wal crash test, Raft simulation (400 schedules), real-process failover
+cd .. && npm install && npm test --workspaces --if-present   # SDK 37, order app 40, control room 64 (they build and start real keeld)
 npm run build -w dashboard
 ```
 
@@ -85,7 +85,7 @@ Needs Go 1.27 or newer.
 
 ```sh
 cd engine
-go test ./...                                   # 216 tests, includes the crash test and the Raft simulation
+go test ./...                                   # 221 tests, includes the crash test and the Raft simulation
 go run ./cmd/keeld -data ../data/node1          # prints: keeld listening on http://127.0.0.1:7070
 ```
 
@@ -176,7 +176,7 @@ curl -X POST localhost:3000/load/verify -d '{"waitMs":30000}'
 # {"submitted":200,"completed":200,"compensated":0,"lost":0,"duplicated":0,...}
 ```
 
-Settings are environment variables: `KEEL_URLS` (comma separated, every node of a cluster) or `KEEL_URL` (default `http://127.0.0.1:7070`), `PORT` (3000), `DATA_DIR` (`data/order-flow` inside `examples/order-flow` when started with `npm run`; holds `orders.jsonl` and `effects.jsonl`), and for the workers `WORK_MS` (200), `CONCURRENCY` (8), `LEASE_MS` (5000). `npm test -w @keel/order-flow` runs 39 tests, including an end-to-end run that kills and restarts the worker process mid-load and requires lost 0, duplicated 0.
+Settings are environment variables: `KEEL_URLS` (comma separated, every node of a cluster) or `KEEL_URL` (default `http://127.0.0.1:7070`), `PORT` (3000), `DATA_DIR` (`data/order-flow` inside `examples/order-flow` when started with `npm run`; holds `orders.jsonl` and `effects.jsonl`), and for the workers `WORK_MS` (200), `CONCURRENCY` (8), `LEASE_MS` (5000). `npm test -w @keel/order-flow` runs 40 tests, including an end-to-end run that kills and restarts the worker process mid-load and requires lost 0, duplicated 0.
 
 ## Run the control room
 
@@ -207,7 +207,7 @@ What you see at http://127.0.0.1:5173, top to bottom:
 
 A demo run: pick 2 a second and press Start load to watch single orders walk through their steps; switch to 50 to load the node; place an order with "Simulate out of stock" in the shop to watch a refund (the order's charge bar turns to a red outline); press Stop load, then Verify, and Lost and Duplicated read 0. The shop page at port 3000 uses the same design.
 
-`npm test -w @keel/dashboard` runs 62 tests: the SSE parser, the HTTP and lab clients, the reducer, the feed wording, the cluster and lab status, the leader story, and a smoke test against a real keeld. How the page works: [docs/design/04-control-room.md](docs/design/04-control-room.md) and [the tour](docs/tour/04-control-room.md).
+`npm test -w @keel/dashboard` runs 64 tests: the SSE parser, the HTTP and lab clients, the reducer, the feed wording, the cluster and lab status, the leader story, and a smoke test against a real keeld. How the page works: [docs/design/04-control-room.md](docs/design/04-control-room.md) and [the tour](docs/tour/04-control-room.md).
 
 ## Run the three-node lab
 
@@ -229,4 +229,4 @@ bin/keellab failover -runs 10    # after one npm run demo has built bin/; kills 
                                  # the time until a new leader acknowledges a write (stop the demo first: same ports)
 ```
 
-Measured on one laptop over 20 runs (2026-12-12): 468 to 815 ms, median 615 ms ([benchmarks.md](docs/results/benchmarks.md)). Most of it is the election timeout (500 to 1000 ms). How it works: [docs/design/05-cluster.md](docs/design/05-cluster.md) and [the tour](docs/tour/05-cluster.md).
+Measured on one laptop over 20 runs (2026-12-12): 468 to 815 ms, median 604.5 ms ([benchmarks.md](docs/results/benchmarks.md)). Most of it is the election timeout (500 to 1000 ms). How it works: [docs/design/05-cluster.md](docs/design/05-cluster.md) and [the tour](docs/tour/05-cluster.md).
