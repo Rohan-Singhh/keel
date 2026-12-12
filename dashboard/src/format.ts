@@ -26,3 +26,12 @@ export const workflowWords: Record<string, string> = {
   compensating: "refunding",
   compensated: "refunded",
 };
+
+/** A node's address as host:port ("127.0.0.1:7070"); the URL as given if it does not parse. */
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
+  }
+}

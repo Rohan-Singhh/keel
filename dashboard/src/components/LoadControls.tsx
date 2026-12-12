@@ -1,5 +1,6 @@
-// Start load, Stop load, Verify, the rate, and what the load generator is
-// doing right now.
+// The rate, Start or Stop load, Verify, and what the load generator is
+// doing right now. Start and Stop are one button: it names the action the
+// load can take next.
 
 import { useId } from "react";
 import type { LoadStatus } from "../api/types.ts";
@@ -34,17 +35,18 @@ export function LoadControls({ load, ready, controls }: Props) {
             ))}
           </div>
         </fieldset>
-        <div className="buttons">
-          <button type="button" className="primary" onClick={start} disabled={down || running || busy !== undefined}>
-            {busy === "start" ? "Starting…" : "Start load"}
-          </button>
-          <button type="button" onClick={stop} disabled={down || !running || busy !== undefined}>
+        {running ? (
+          <button type="button" className="primary" onClick={stop} disabled={down || busy !== undefined}>
             {busy === "stop" ? "Stopping…" : "Stop load"}
           </button>
-          <button type="button" onClick={verify} disabled={down || busy !== undefined}>
-            {busy === "verify" ? "Verifying…" : "Verify"}
+        ) : (
+          <button type="button" className="primary" onClick={start} disabled={down || busy !== undefined}>
+            {busy === "start" ? "Starting…" : "Start load"}
           </button>
-        </div>
+        )}
+        <button type="button" className="outline" onClick={verify} disabled={down || busy !== undefined}>
+          {busy === "verify" ? "Verifying…" : "Verify"}
+        </button>
       </div>
       <p className="controls-note" data-running={running || undefined}>
         {note(load, ready, busy === "verify")}

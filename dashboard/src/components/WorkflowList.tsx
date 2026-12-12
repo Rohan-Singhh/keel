@@ -2,7 +2,7 @@
 // steps finish. Click one for its full history.
 
 import { memo } from "react";
-import { workflowWords } from "../format.ts";
+import { formatTime, workflowWords } from "../format.ts";
 import type { StepRow, WorkflowRow } from "../state/reducer.ts";
 import { Panel } from "./Panel.tsx";
 import { isOver, StatusPill, Track } from "./Track.tsx";
@@ -46,7 +46,14 @@ const OrderRow = memo(function OrderRow({ row, selected, onSelect }: { row: Work
     <li>
       <button type="button" className="order" aria-pressed={selected} onClick={() => onSelect(row.id)}>
         <span className="order-head">
-          <span className="order-id">{row.label}</span>
+          <span className="order-who">
+            <span className="order-id">{row.label}</span>
+            {row.startedAt > 0 ? (
+              <time className="order-when" dateTime={new Date(row.startedAt).toISOString()}>
+                {formatTime(row.startedAt)}
+              </time>
+            ) : null}
+          </span>
           <StatusPill status={row.status} words={workflowWords[row.status] ?? row.status} />
         </span>
         <Track steps={row.steps} over={isOver(row.status)} />

@@ -8,7 +8,7 @@ import { Panel } from "./Panel.tsx";
 
 export function EventFeed({ feed, live }: { feed: FeedItem[]; live: boolean }) {
   return (
-    <Panel id="feed" className="feed" title="Events" meta={feed.length > 0 ? "Newest first" : undefined}>
+    <Panel id="feed" className="feed" title="Log" meta={feed.length > 0 ? "Every committed change, newest first" : undefined}>
       {feed.length === 0 ? (
         <div className="empty">
           <p className="empty-title">{live ? "Quiet" : "Not connected"}</p>

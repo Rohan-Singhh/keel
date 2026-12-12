@@ -1,4 +1,4 @@
-// The four counters. Each says where its number comes from: Submitted and
+// The totals strip: four counters. Each says where its number comes from: Submitted and
 // Completed are live (node stats, read every second); Lost and Duplicated
 // exist only once the order app's checker has run (Verify).
 
@@ -23,7 +23,7 @@ export function Counters({ stats, checked }: Props) {
   const checkedNote = checked ? `Checked ${formatTime(checked.at)}, ${formatNumber(checked.report.submitted)} orders` : "Press Verify to check";
 
   return (
-    <section className="counters" aria-label="Counters">
+    <section className="totals" aria-label="Totals">
       <dl className="counter-grid">
         <Counter label="Submitted" value={submitted} note="Live" />
         <Counter label="Completed" value={w?.completed} note={refunded > 0 ? `Live, plus ${formatNumber(refunded)} refunded` : "Live"} />

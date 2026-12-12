@@ -1,7 +1,11 @@
 /* Layout and components. Values come from tokens.css.
-   Mobile first: one column. From 48rem the counters go four across; from
-   64rem the status and the controls share a row, and the board splits:
-   orders (and an opened order) on the left, node and events on the right. */
+   Two grounds: the navy band at the top (the top bar and the bridge: the
+   status, the load controls and the node cards) and the light ground
+   below it (the totals, the orders and the log).
+   Mobile first: one column. From 48rem the totals go four across and the
+   bridge spreads out; from 60rem the node cards sit side by side; from
+   64rem the status and the controls share a row and the board splits:
+   orders on the left, an opened order and the log on the right. */
 
 *,
 *::before,
@@ -15,16 +19,18 @@ body {
   color: var(--ink);
   font: 400 var(--text-md) / 1.5 var(--font);
   font-variant-numeric: tabular-nums; /* every number on this page is data */
+  font-feature-settings: "tnum" 1, "cv11" 1;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
-::selection { background: var(--accent); color: var(--ink); }
+::selection { background: var(--accent); color: var(--accent-ink); }
 
 /* Focus is an outline, not a box-shadow, so no component's own shadow
-   can hide it. */
+   can hide it. Amber everywhere: a darker amber on the light ground, the
+   bright one on the band (see .topbar, .bridge). */
 :focus-visible {
-  outline: 2px solid var(--done);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -32,6 +38,7 @@ h1, h2, h3, p, ol, ul, dl, dd, fieldset { margin: 0; }
 ol, ul { padding: 0; list-style: none; }
 fieldset { border: 0; padding: 0; min-width: 0; }
 svg { display: block; }
+a { color: inherit; }
 
 .visually-hidden {
   position: absolute;
@@ -49,141 +56,15 @@ svg { display: block; }
   font-size: var(--text-sm);
 }
 
-/* Top bar ------------------------------------------------------------ */
-
-.topbar {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s4);
-  height: 3.25rem;
-  padding: 0 var(--s4);
-  background: rgb(255 255 255 / 0.88);
-  backdrop-filter: saturate(1.4) blur(10px); /* the board scrolls under it */
-  border-bottom: 1px solid var(--line);
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  font-size: var(--text-md);
-}
-.mark { width: 1.25rem; height: 1.25rem; fill: var(--ink); }
-.brand-name { font-weight: 700; letter-spacing: -0.01em; }
-.brand-page { color: var(--muted); }
-.brand-page::before {
-  content: "";
-  display: inline-block;
-  width: 1px;
-  height: 0.9em;
-  margin: 0 var(--s2) -0.1em 0;
-  background: var(--line-strong);
-}
-
-.stream {
+/* Buttons: one vocabulary for the whole page. Touch-sized on a phone,
+   compact with a mouse (see the media queries at the end). */
+button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--s2);
-  padding: var(--s1) var(--s3);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--muted);
-}
-.stream-dot {
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  background: var(--line-strong);
-}
-.stream[data-stream="live"] { color: var(--ink); }
-.stream[data-stream="live"] .stream-dot { background: var(--done); }
-.stream[data-stream="syncing"] .stream-dot { background: var(--accent); }
-.stream[data-stream="reconnecting"] { color: var(--fail); border-color: var(--fail-soft); background: var(--fail-soft); }
-.stream[data-stream="reconnecting"] .stream-dot { background: var(--fail); }
-
-/* Page ------------------------------------------------------------------ */
-
-.page {
-  max-width: 82rem;
-  margin: 0 auto;
-  padding: var(--s5) var(--s4) var(--s7);
-  display: grid;
-  gap: var(--s5);
-}
-
-.banner {
-  padding: var(--s3) var(--s4);
-  border: 1px solid #f2c4bd;
-  border-radius: var(--radius);
-  background: var(--fail-soft);
-  color: var(--fail);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-/* Status and controls ------------------------------------------------- */
-
-.hero {
-  display: grid;
-  gap: var(--s5);
-  align-items: end;
-}
-
-.status-title {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--s3);
-  font-family: var(--font-display);
-  font-size: var(--text-xl);
-  font-weight: 650;
-  line-height: 1.05;
-  letter-spacing: -0.025em;
-}
-.status-dot {
-  width: 0.75rem;
-  height: 0.75rem;
-  border-radius: 50%;
-  background: var(--line-strong);
-  flex: none;
-  margin-top: calc(0.525em - 0.375rem); /* centred on the first line, however the title wraps */
-}
-.status[data-level="ok"] .status-dot { background: var(--done); }
-.status[data-level="warn"] .status-dot { background: var(--accent); }
-.status[data-level="down"] .status-dot { background: var(--fail); }
-.status[data-level="down"] .status-title { color: var(--fail); }
-.status-detail {
-  margin-top: var(--s2);
-  color: var(--ink-2);
-  font-size: var(--text-lg);
-  line-height: 1.4;
-}
-
-.controls { display: grid; gap: var(--s3); }
-.controls-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--s3);
-}
-.buttons { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.controls-note {
-  color: var(--muted);
-  font-size: var(--text-sm);
-  max-width: 60ch;
-}
-.controls-note[data-running] { color: var(--ink-2); }
-
-/* Buttons: one vocabulary for the whole page. 2.5rem tall: comfortable
-   for a finger, still compact on a desk. */
-button {
   font: inherit;
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: 600;
   line-height: 1;
   color: var(--ink);
@@ -191,53 +72,202 @@ button {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   padding: 0 var(--s4);
-  min-height: 2.5rem;
-  box-shadow: var(--shadow-sm);
+  min-height: var(--tap);
   cursor: pointer;
-  transition: background-color var(--fast) var(--ease-out), border-color var(--fast) var(--ease-out);
+  transition: background-color var(--fast) var(--ease-out), border-color var(--fast) var(--ease-out), color var(--fast) var(--ease-out);
 }
-button:hover:not(:disabled) { background: var(--surface-2); border-color: #a9b8c0; }
+button:hover:not(:disabled) { background: var(--surface-2); border-color: var(--muted); }
 button:active:not(:disabled) { transform: translateY(1px); }
-button.primary {
-  background: var(--accent);
-  border-color: var(--accent-edge);
-  box-shadow: var(--shadow-sm), inset 0 1px 0 rgb(255 255 255 / 0.35);
-}
-button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-edge); }
-button:disabled {
-  color: var(--muted);
-  background: transparent;
-  border-color: var(--line);
-  box-shadow: none;
-  cursor: not-allowed;
-}
+button:disabled { cursor: not-allowed; }
 button.ghost {
-  min-height: 2rem;
+  min-height: var(--control);
   padding: 0 var(--s3);
   border-color: transparent;
   background: transparent;
-  box-shadow: none;
   color: var(--ink-2);
 }
-button.ghost:hover { background: var(--surface-2); border-color: var(--line); }
+button.ghost:hover:not(:disabled) { background: var(--surface-2); border-color: var(--line); }
 
-/* The rate: a segmented control built from real radio buttons. */
+/* Top bar ---------------------------------------------------------------- */
+
+/* Sticky from 48rem; on a phone it may wrap to two rows (a long stream
+   state), so it scrolls away instead of covering the page. */
+.topbar {
+  --focus: var(--accent);
+  background: var(--chrome);
+  color: var(--band-ink);
+  border-bottom: 1px solid var(--chrome-line);
+}
+.topbar-inner {
+  max-width: var(--page);
+  margin: 0 auto;
+  min-height: var(--bar);
+  padding: var(--s2) var(--s4);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.mark { width: var(--mark); height: var(--mark); fill: var(--accent); }
+.brand-name {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.brand-page { display: none; color: var(--band-muted); }
+
+.pages { display: flex; gap: var(--s1); }
+.pages a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  padding: 0 var(--s3);
+  border-radius: var(--radius-sm);
+  color: var(--band-ink-3);
+  font-size: var(--text-base);
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color var(--fast) var(--ease-out), color var(--fast) var(--ease-out);
+}
+.pages a:hover { color: var(--band-ink); background: var(--band-raised); }
+.pages a[aria-current="page"] { color: var(--band-ink); background: var(--band-raised); }
+
+.topbar-end {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  font-size: var(--text-sm);
+  color: var(--band-ink-3);
+}
+.setup { display: none; }
+
+.stream {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s3);
+  border: 1px solid var(--band-edge);
+  border-radius: 999px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--band-ink-3);
+  white-space: nowrap;
+}
+.stream-dot {
+  width: 0.4375rem;
+  height: 0.4375rem;
+  border-radius: 50%;
+  background: var(--band-muted);
+}
+.stream[data-stream="live"] { color: var(--band-ink); }
+.stream[data-stream="live"] .stream-dot { background: var(--live); }
+.stream[data-stream="syncing"] .stream-dot { background: var(--accent); }
+.stream[data-stream="reconnecting"] { color: var(--band-fail-ink); border-color: var(--band-fail-soft); background: var(--band-fail-soft); }
+.stream[data-stream="reconnecting"] .stream-dot { background: var(--band-fail); }
+
+/* The bridge: the navy band ------------------------------------------------ */
+
+.bridge {
+  --focus: var(--accent);
+  background: var(--band);
+  color: var(--band-ink);
+}
+.bridge-inner {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: var(--s6) var(--s4);
+  display: grid;
+  gap: var(--s6);
+}
+.bridge-head {
+  display: grid;
+  gap: var(--s6);
+  align-items: end;
+}
+
+/* The status word, the one big thing on the page. */
+.status { display: grid; gap: var(--s2); min-width: 0; }
+.status-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  font-family: var(--font-display);
+  font-size: var(--text-status);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.status-dot {
+  flex: none;
+  width: 0.875rem;
+  height: 0.875rem;
+  margin-inline: 0.375rem 0.125rem; /* room for the halo */
+  border-radius: 50%;
+  background: var(--band-muted);
+  box-shadow: 0 0 0 6px var(--halo-wait);
+  transition: background-color var(--slow) var(--ease-out), box-shadow var(--slow) var(--ease-out);
+}
+.status[data-level="ok"] .status-dot { background: var(--live); box-shadow: 0 0 0 6px var(--halo-ok); }
+.status[data-level="warn"] .status-dot { background: var(--accent); box-shadow: 0 0 0 6px var(--halo-warn); animation: ask 900ms ease-in-out infinite alternate; }
+.status[data-level="down"] .status-dot { background: var(--band-fail); box-shadow: 0 0 0 6px var(--halo-down); }
+.status-detail {
+  color: var(--band-ink-2);
+  font-size: var(--text-lg);
+  line-height: 1.4;
+  max-width: 60ch;
+}
+/* The leader story under the status. */
+.story {
+  min-height: 1.5em;
+  color: var(--band-muted);
+  font-size: var(--text-base);
+  max-width: 70ch;
+}
+.story-text { display: inline-block; animation: tell var(--medium) var(--ease-out); }
+
+/* Load controls, on the band. On a phone the rate takes a row of its
+   own and the two buttons share the next, each half the width. */
+.controls { display: grid; gap: var(--s2); }
+.controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--s3);
+}
+.controls-row > .rate { flex: 1 0 100%; }
+.controls-row > button { flex: 1 1 0; }
+.controls-note {
+  color: var(--band-muted);
+  font-size: var(--text-sm);
+  max-width: 52ch;
+}
+.controls-note[data-running] { color: var(--band-ink-3); }
+.controls .error { color: var(--band-fail-ink); }
+
 .rate legend {
   padding: 0;
-  margin-bottom: var(--s1);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--muted);
+  margin-bottom: var(--s2);
+  font-size: var(--text-sm);
+  color: var(--band-ink-3);
 }
+/* The rate: a segmented control built from real radio buttons. */
 .segmented {
-  display: inline-flex;
+  display: flex;
   padding: 3px;
   gap: 2px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface-2);
+  border: 1px solid var(--band-edge);
+  border-radius: var(--radius-md);
+  background: var(--chrome);
 }
-.segmented label { position: relative; }
+.segmented label { position: relative; flex: 1; }
 .segmented input {
   position: absolute;
   inset: 0;
@@ -248,32 +278,237 @@ button.ghost:hover { background: var(--surface-2); border-color: var(--line); }
 .segmented span {
   display: grid;
   place-items: center;
-  min-width: 2.5rem;
-  min-height: 2rem;
+  min-width: 3rem;
+  min-height: var(--tap);
   padding: 0 var(--s3);
-  border-radius: 5px;
-  font-size: var(--text-sm);
+  border-radius: var(--radius-sm);
   font-weight: 600;
-  color: var(--ink-2);
+  color: var(--band-ink-3);
+  transition: background-color var(--fast) var(--ease-out), color var(--fast) var(--ease-out);
 }
-.segmented input:checked + span {
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: var(--shadow-sm), 0 0 0 1px var(--line);
-}
+.segmented label:hover input:not(:checked):not(:disabled) + span { color: var(--band-ink); background: var(--band-raised); }
+.segmented input:checked + span { background: var(--band-edge); color: var(--band-ink); }
 .segmented input:focus-visible { outline: none; }
-.segmented input:focus-visible + span { outline: 2px solid var(--done); outline-offset: 1px; }
-.rate:disabled .segmented span { color: var(--muted); }
+.segmented input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 1px; }
+.rate:disabled .segmented span { color: var(--band-muted); }
+.rate:disabled input:checked + span { color: var(--band-ink-3); }
 .rate:disabled input { cursor: not-allowed; }
 
-/* Counters: one strip, four cells with rules between them. */
+/* The two kinds of button on the band: amber starts work, the outline
+   does everything else. */
+button.primary {
+  min-height: var(--tap);
+  padding: 0 var(--s5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.bridge button.outline,
+.bridge button.fault {
+  border: 1px solid var(--band-control);
+  background: transparent;
+  color: var(--band-ink);
+}
+.bridge button.outline { min-height: var(--tap); padding: 0 var(--s5); border-radius: var(--radius-md); }
+.bridge button.outline:hover:not(:disabled),
+.bridge button.fault:hover:not(:disabled) { background: var(--band-raised); border-color: var(--band-ink-3); }
+.bridge button:disabled {
+  color: var(--band-muted);
+  background: transparent;
+  border: 1px dashed var(--band-edge);
+}
+
+/* Node cards, side by side on the band ------------------------------------ */
+
+.node-grid {
+  display: grid;
+  gap: var(--s4);
+}
+.node {
+  position: relative; /* holds its visually-hidden label */
+  display: grid;
+  gap: var(--s4);
+  align-content: start;
+  padding: var(--s5) var(--s5) var(--s5);
+  background: var(--band-card);
+  border: 1px solid var(--band-edge);
+  border-radius: var(--radius-lg);
+}
+/* The leader: an amber edge and top line. The one motion of a failover:
+   the new leader's card takes the amber with a glow that settles, so the
+   eye lands on it. (Not a colour fade between cards: amber into blue
+   passes through olive.) */
+.node[data-kind="leader"] {
+  background: var(--band-card-lead);
+  border-color: var(--accent);
+  box-shadow: inset 0 3px 0 var(--accent);
+  animation: lead-in 700ms var(--ease-out);
+}
+.node[data-kind="down"] { background: var(--band-card-down); }
+/* A cut card is drawn with a broken edge: the network to it is cut. */
+.node[data-kind="cut"] { border-style: dashed; border-color: var(--band-cut); }
+
+.node-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s3);
+}
+.node-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 var(--s3);
+  min-width: 0;
+  font-weight: 400;
+}
+.node-id {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+}
+.node-addr { font-size: var(--text-sm); color: var(--band-muted); }
+
+.role {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: 3px var(--s3);
+  border-radius: 999px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--band-ink-3);
+  box-shadow: inset 0 0 0 1px var(--band-control);
+  /* A role change re-creates this element: it arrives with a short
+     scale-in, so the eye catches the new leader. */
+  animation: role-in var(--medium) var(--ease-out);
+}
+.role[data-kind="leader"] { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
+.role[data-kind="follower"] { background: var(--band-raised); color: var(--band-follow-ink); box-shadow: none; }
+.role[data-kind="candidate"] { background: var(--band-amber-soft); color: var(--band-amber-ink); box-shadow: none; }
+/* A candidate's dot pulses while it asks for votes. */
+.role[data-kind="candidate"]::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: ask 900ms ease-in-out infinite alternate;
+}
+.role[data-kind="down"] { background: var(--band-fail-soft); color: var(--band-fail-ink); box-shadow: none; }
+.role[data-kind="cut"] { background: var(--band-cut-soft); color: var(--band-cut-ink); box-shadow: inset 0 0 0 1px var(--band-cut); }
+/* unreachable, starting: the outline default above. */
+
+.node-note {
+  min-height: 2.8em; /* two lines: the cards do not jump as notes change */
+  color: var(--band-ink-3);
+  font-size: var(--text-base);
+  line-height: 1.4;
+}
+.node[data-kind="down"] .node-note { color: var(--band-fail-ink); }
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s2);
+}
+.facts dt { color: var(--band-muted); font-size: var(--text-xs); }
+.facts dd {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.facts[data-stale] dd,
+.node[data-kind="down"] .facts dd { color: var(--band-muted); }
+
+/* How far this node's log has come, against the furthest log. */
+.logbar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--chrome);
+  overflow: hidden;
+}
+.logbar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--band-follow);
+  transition: width var(--medium) var(--ease-out);
+}
+.node[data-kind="leader"] .logbar > span { background: var(--accent); }
+.node[data-kind="cut"] .logbar > span { background: var(--band-cut); }
+.node[data-kind="down"] .logbar > span { background: var(--band-fail-bar); }
+.node[data-kind="unreachable"] .logbar > span,
+.node[data-kind="starting"] .logbar > span { background: var(--band-edge); }
+
+.faults { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.bridge button.fault {
+  min-height: var(--tap);
+  padding: 0 var(--s4);
+  font-weight: 500;
+}
+
+.hint {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--text-sm);
+  color: var(--band-muted);
+}
+.hint.error { color: var(--band-fail-ink); font-weight: 600; }
+.hint svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.nodes-empty {
+  padding: var(--s6) var(--s5);
+  border: 1px dashed var(--band-edge);
+  border-radius: var(--radius-lg);
+  color: var(--band-muted);
+  font-size: var(--text-base);
+  text-align: center;
+}
+.nodes-empty-title { color: var(--band-ink); font-weight: 600; font-size: var(--text-md); }
+
+/* The light ground ---------------------------------------------------------- */
+
+.page {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: var(--s5) var(--s4) var(--s8);
+  display: grid;
+  gap: var(--s5);
+}
+
+.banner {
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--fail-edge);
+  border-radius: var(--radius-md);
+  background: var(--fail-soft);
+  color: var(--fail);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+/* Totals: one strip, four cells with rules between them. */
 .counter-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
   overflow: hidden;
 }
 .counter {
@@ -281,60 +516,59 @@ button.ghost:hover { background: var(--surface-2); border-color: var(--line); }
   display: grid;
   gap: var(--s1);
   align-content: start;
+  min-width: 0;
 }
-.counter:nth-child(odd) { border-right: 1px solid var(--line); }
-.counter:nth-child(-n + 2) { border-bottom: 1px solid var(--line); }
-.counter dt {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--ink-2);
-}
+.counter:nth-child(odd) { border-right: 1px solid var(--line-soft); }
+.counter:nth-child(-n + 2) { border-bottom: 1px solid var(--line-soft); }
+.counter dt { font-size: var(--text-sm); color: var(--muted); }
 .counter dd { display: grid; gap: var(--s1); }
 .counter-value {
   font-family: var(--font-display);
-  font-size: var(--text-xl);
-  font-weight: 650;
+  font-size: var(--text-2xl);
+  font-weight: 600;
   line-height: 1.1;
   letter-spacing: -0.02em;
   animation: tick var(--medium) var(--ease-out);
 }
-.counter-note { font-size: var(--text-xs); color: var(--muted); }
+.counter-note { font-size: var(--text-sm); color: var(--muted); line-height: 1.4; }
 .counter[data-state="good"] .counter-value { color: var(--done); }
 .counter[data-state="bad"] .counter-value,
 .counter[data-state="bad"] dt { color: var(--fail); }
+.counter[data-state="bad"] dt { font-weight: 600; }
 
-/* Panels: the one container. A 1px rule and the faintest shadow. */
+/* Panels: the one container on the light ground. */
 .panel {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
   min-width: 0;
+  overflow: hidden;
 }
 .panel-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s3);
-  min-height: 3rem;
-  padding: var(--s2) var(--s4);
-  border-bottom: 1px solid var(--line);
+  gap: var(--s1) var(--s3);
+  min-height: var(--bar);
+  padding: var(--s2) var(--s5);
+  border-bottom: 1px solid var(--line-soft);
 }
 .panel-head h2 {
-  font-size: var(--text-md);
-  font-weight: 650;
-  letter-spacing: -0.01em;
+  font-size: var(--text-title);
+  font-weight: 600;
   border-radius: 4px;
 }
-.panel-meta { font-size: var(--text-xs); color: var(--muted); text-align: right; }
+.panel-meta { font-size: var(--text-sm); color: var(--muted); }
 
 .empty {
-  padding: var(--s6) var(--s4);
+  padding: var(--s7) var(--s5);
   text-align: center;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
 }
 .empty p + p { margin-top: var(--s1); }
+.empty p:last-child { max-width: 40ch; margin-inline: auto; }
 .empty-title { color: var(--ink); font-weight: 600; font-size: var(--text-md); }
 .empty-track {
   max-width: 22rem;
@@ -342,74 +576,79 @@ button.ghost:hover { background: var(--surface-2); border-color: var(--line); }
   opacity: 0.7;
 }
 
-/* The board ------------------------------------------------------------ */
+/* The board ------------------------------------------------------------------ */
 
 .board {
   display: grid;
-  gap: var(--s4);
-  grid-template-areas: "nodes" "orders" "detail" "feed";
+  gap: var(--s5);
+  grid-template-areas: "orders" "detail" "feed";
   align-items: start;
 }
 .orders { grid-area: orders; }
 .detail { grid-area: detail; }
-.nodes { grid-area: nodes; }
 .feed { grid-area: feed; }
 
 /* Orders: rows on one sheet, each row a button. */
-.order-list > li + li { border-top: 1px solid var(--line); }
+.order-list > li + li { border-top: 1px solid var(--line-soft); }
 .order {
   display: grid;
+  justify-content: normal; /* not the centring every other button has */
+  align-items: normal;
   gap: var(--s3);
   width: 100%;
   min-height: 0;
-  padding: var(--s3) var(--s4) var(--s4);
+  padding: var(--s4) var(--s5);
   text-align: left;
   font-weight: 400;
   line-height: 1.4;
   border: 0;
   border-radius: 0;
   background: transparent;
-  box-shadow: none;
+  color: inherit;
 }
-.order-list > li:last-child .order { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
 .order:hover:not(:disabled) { background: var(--surface-2); }
 .order:focus-visible { outline-offset: -2px; } /* drawn inside the row, clear of the rules between rows */
 .order:active:not(:disabled) { transform: none; }
 .order[aria-pressed="true"],
-.order[aria-pressed="true"]:hover { background: var(--accent-soft); }
+.order[aria-pressed="true"]:hover { background: var(--neutral-soft); }
+/* The id stays whole; on a narrow phone the chip moves under it. */
 .order-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: var(--s3);
+  gap: var(--s2) var(--s3);
 }
+.order-who { display: grid; min-width: 0; }
 .order-id {
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: 600;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
+.order-when { font-size: var(--text-sm); color: var(--muted); }
 
 .pill {
   flex: none;
-  padding: 2px var(--s2);
+  padding: 3px var(--s3);
   border-radius: 999px;
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
   font-weight: 600;
+  line-height: 1.4;
   color: var(--ink-2);
-  background: var(--surface-2);
-  box-shadow: inset 0 0 0 1px var(--line);
+  background: var(--neutral-soft);
 }
-.pill[data-status="running"] { color: var(--accent-ink); background: var(--accent-soft); box-shadow: inset 0 0 0 1px #f3dc94; }
-.pill[data-status="completed"] { color: var(--done); background: var(--done-soft); box-shadow: inset 0 0 0 1px #c7dbe8; }
-.pill[data-status="failed"],
-.pill[data-status="compensating"],
-.pill[data-status="compensated"] { color: var(--fail); background: var(--fail-soft); box-shadow: inset 0 0 0 1px #f2c4bd; }
+.pill[data-status="running"],
+.pill[data-status="compensating"] { color: var(--accent-soft-ink); background: var(--accent-soft); }
+.pill[data-status="completed"] { color: var(--done); background: var(--done-soft); }
+.pill[data-status="failed"] { color: var(--fail); background: var(--fail-soft); }
+/* compensated (refunded): the neutral default. Undone, not failed. */
+.pill::first-letter { text-transform: uppercase; }
 
-/* The step track. Segments are separate rounded bars with a hairline gap,
-   so a sequence reads as a sequence. */
+/* The step track: four separate bars with a hairline gap, so a sequence
+   reads as a sequence. State in colour and in words. */
 .track {
   display: grid;
-  gap: 3px;
+  gap: var(--gap-step);
 }
 .step {
   display: grid;
@@ -418,15 +657,16 @@ button.ghost:hover { background: var(--surface-2); border-color: var(--line); }
   line-height: 1.35;
 }
 .step-bar {
-  height: 6px;
+  height: 4px;
   margin-bottom: var(--s2);
-  border-radius: 3px;
+  border-radius: 2px;
   background: var(--line);
-  /* The motion that explains the system: a job moving on shows as the
-     next segment taking the colour. */
-  transition: background-color var(--medium) var(--ease-out);
+  /* No colour transition: amber fading into navy passes through olive,
+     and under load many bars would always be mid-fade. The colour itself
+     changing is the signal. */
 }
-.step-name { color: var(--ink-2); font-weight: 600; overflow-wrap: anywhere; }
+.step-name { color: var(--ink-2); font-weight: 500; overflow-wrap: anywhere; }
+.step-name::first-letter { text-transform: uppercase; }
 .step-state { color: var(--muted); }
 .step-try { color: var(--warn); font-weight: 600; }
 .step[data-status="done"] .step-bar { background: var(--done); }
@@ -437,17 +677,16 @@ button.ghost:hover { background: var(--surface-2); border-color: var(--line); }
 .step[data-status="compensation_failed"] .step-bar { background: var(--fail); }
 .step[data-status="failed"] .step-state,
 .step[data-status="compensation_failed"] .step-state { color: var(--fail); font-weight: 600; }
-/* Undoing and undone: red outline, hollow, the effect being taken back. */
-.step[data-status="compensating"] .step-bar,
-.step[data-status="compensated"] .step-bar { background: var(--fail-soft); box-shadow: inset 0 0 0 1.5px var(--fail); }
-.step[data-status^="compensat"] .step-state { color: var(--fail); }
+/* Undoing: hollow, the effect being taken back; undone: solid grey. */
+.step[data-status="compensating"] .step-bar { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--neutral); }
+.step[data-status="compensated"] .step-bar { background: var(--neutral); }
 
-/* Order detail ----------------------------------------------------------- */
+/* Order detail ---------------------------------------------------------------- */
 
 .detail-body {
   display: grid;
   gap: var(--s4);
-  padding: var(--s4);
+  padding: var(--s4) var(--s5) var(--s5);
 }
 .detail-summary {
   display: flex;
@@ -455,12 +694,12 @@ button.ghost:hover { background: var(--surface-2); border-color: var(--line); }
   align-items: baseline;
   gap: var(--s2) var(--s3);
 }
-.detail-error { color: var(--fail); font-size: var(--text-sm); }
+.detail-error { color: var(--fail); font-size: var(--text-base); }
 
 /* History as a timeline: time, then a dot on one thin rule. */
 .history {
   display: grid;
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
 }
 .history li {
   position: relative;
@@ -506,86 +745,23 @@ button.ghost:hover { background: var(--surface-2); border-color: var(--line); }
 .history [data-kind="lease_expired"]::after { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--warn); }
 .history [data-kind="step_failed"] > span,
 .history [data-kind="workflow_failed"] > span,
-.history [data-kind="compensation_failed"] > span,
-.history [data-kind="workflow_compensated"] > span { color: var(--fail); font-weight: 600; }
+.history [data-kind="compensation_failed"] > span { color: var(--fail); font-weight: 600; }
+.history [data-kind="workflow_compensated"] > span { font-weight: 600; }
 .history [data-kind="step_failed"]::after,
 .history [data-kind="workflow_failed"]::after,
-.history [data-kind="compensation_failed"]::after,
-.history [data-kind="workflow_compensated"]::after { background: var(--fail); box-shadow: none; }
+.history [data-kind="compensation_failed"]::after { background: var(--fail); box-shadow: none; }
+.history [data-kind="workflow_compensated"]::after { background: var(--neutral); box-shadow: none; }
 .detail-id { color: var(--muted); font-size: var(--text-xs); overflow-wrap: anywhere; }
 
-/* Node card -------------------------------------------------------------- */
-
-.node-list { display: grid; }
-.node-list > li + li { border-top: 1px solid var(--line); }
-.node {
-  display: grid;
-  gap: var(--s4);
-  padding: var(--s4);
-}
-.node-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--s3);
-}
-.node-id { font-size: var(--text-lg); font-weight: 650; letter-spacing: -0.01em; }
-.role {
-  padding: 2px var(--s3);
-  border-radius: 999px;
-  font-size: var(--text-xs);
-  font-weight: 650;
-  color: var(--ink-2);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-  /* A role change (failover, stage 5) re-creates this element: it arrives
-     with a short scale-in, so the eye catches the new leader. */
-  animation: role-in var(--medium) var(--ease-out);
-}
-.role[data-role="leader"] { background: var(--accent); color: var(--ink); box-shadow: inset 0 0 0 1px var(--accent-edge); }
-.role[data-role="down"] { background: var(--fail); color: var(--surface); box-shadow: none; }
-.node[data-role="down"] .facts dd { color: var(--muted); }
-
-.facts {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--s3);
-}
-.facts dt { color: var(--muted); font-size: var(--text-xs); font-weight: 600; }
-.facts dd { font-size: var(--text-lg); font-weight: 650; letter-spacing: -0.01em; }
-
-.faults {
-  display: grid;
-  gap: var(--s2);
-  padding-top: var(--s4);
-  border-top: 1px dashed var(--line);
-}
-.fault-buttons { display: flex; flex-wrap: wrap; gap: var(--s2); }
-button.fault { min-height: 2.25rem; padding: 0 var(--s3); }
-button.fault:disabled { border-style: dashed; border-color: var(--line-strong); }
-.hint {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  font-size: var(--text-xs);
-  color: var(--muted);
-}
-.hint svg {
-  width: 0.875rem;
-  height: 0.875rem;
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-}
-
-/* Event feed ------------------------------------------------------------- */
+/* The log ------------------------------------------------------------------------ */
 
 .feed-list {
   /* The containing block for the rows' visually-hidden labels (position:
      absolute): without it they escape the scroll box and stretch the page
      by every row scrolled out of view. */
   position: relative;
-  max-height: 30rem;
+  max-height: 34rem;
+  padding: var(--s1) 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -593,136 +769,41 @@ button.fault:disabled { border-style: dashed; border-color: var(--line-strong); 
 }
 .feed-item {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
   align-items: baseline;
   gap: var(--s3);
-  padding: var(--s2) var(--s4);
-  font-size: var(--text-sm);
+  padding: var(--s2) var(--s5);
+  font-size: var(--text-base);
   line-height: 1.4;
 }
-.feed-item + .feed-item { border-top: 1px solid var(--surface-2); }
-/* Only the newest row is highlighted when it arrives; it settles at once. */
+/* Only the newest row is marked when it arrives, in grey: under load it
+   arrives many times a second, and amber means a step in motion. */
 .feed-item:first-child { animation: arrive 700ms var(--ease-out); }
 .feed-dot {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--line-strong);
-  transform: translateY(-1px);
+  background: var(--neutral);
 }
-.feed-text { color: var(--ink-2); overflow-wrap: anywhere; }
+.feed-text { color: var(--ink); overflow-wrap: anywhere; }
 .feed-meta {
-  display: flex;
-  gap: var(--s2);
+  display: grid;
+  justify-items: end;
   font-size: var(--text-xs);
+  line-height: 1.4;
   color: var(--muted);
   white-space: nowrap;
 }
 .feed-item[data-tone="good"] .feed-dot { background: var(--done); }
+.feed-item[data-tone="motion"] .feed-dot,
 .feed-item[data-tone="warn"] .feed-dot { background: var(--accent); }
-.feed-item[data-tone="warn"] .feed-text { color: var(--warn); }
-/* Lab node cards (stage 5) ------------------------------------------------
-   One card per node; the state is in data-kind. Colour keeps its meaning:
-   amber is the leader (and a candidate asking to become one), red is a
-   stopped process, brown is a cut network, grey is "no word from it". */
-
-.node-list.lab { position: relative; }
-.lab-node { gap: var(--s3); }
-.node-note {
-  min-height: 2.6em; /* two lines: the cards do not jump as notes change */
-  color: var(--ink-2);
-  font-size: var(--text-sm);
-  line-height: 1.3;
-}
-
-/* The leader rail: one amber bar on the leader card's left edge. It moves
-   between cards on a failover. */
-.leader-rail {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 3px;
-  border-radius: 0 2px 2px 0;
-  background: var(--accent);
-  pointer-events: none;
-  opacity: 0.25;
-  transition:
-    transform 700ms var(--ease-out),
-    height 700ms var(--ease-out),
-    opacity var(--medium) ease;
-}
-.leader-rail[data-on] { opacity: 1; }
-.node-list.lab > li.leader-rail + li { border-top: 0; }
-
-.role[data-kind="leader"] { background: var(--accent); color: var(--ink); box-shadow: inset 0 0 0 1px var(--accent-edge); }
-.role[data-kind="candidate"] {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s2);
-  color: var(--accent-ink);
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent-edge);
-}
-/* A candidate's dot pulses while it asks for votes. */
-.role[data-kind="candidate"]::before {
-  content: "";
-  width: 0.4rem;
-  height: 0.4rem;
-  border-radius: 50%;
-  background: var(--accent-edge);
-  animation: ask 900ms ease-in-out infinite alternate;
-}
-.role[data-kind="down"] { background: var(--fail); color: var(--surface); box-shadow: none; }
-.role[data-kind="cut"] { color: var(--warn); background: var(--surface); box-shadow: inset 0 0 0 1px var(--warn); }
-.role[data-kind="unreachable"],
-.role[data-kind="starting"] { color: var(--muted); box-shadow: inset 0 0 0 1px var(--line-strong); }
-
-.lab-node[data-kind="down"] .node-note { color: var(--fail); }
-.lab-node[data-kind="cut"] .node-note { color: var(--warn); }
-/* A cut card is drawn with a broken edge: the network to it is cut. */
-.lab-node[data-kind="cut"] {
-  outline: 1px dashed var(--warn);
-  outline-offset: -5px;
-  border-radius: var(--radius);
-}
-.facts[data-stale] dd { color: var(--muted); }
-
-/* How far this node's log has come, against the furthest log. */
-.logbar {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--line);
-  overflow: hidden;
-}
-.logbar > span {
-  display: block;
-  height: 100%;
-  background: var(--done);
-  transform-origin: left;
-  transition: transform var(--medium) var(--ease-out);
-}
-.lab-node[data-kind="leader"] .logbar > span { background: var(--accent-edge); }
-.lab-node[data-kind="down"] .logbar > span,
-.lab-node[data-kind="unreachable"] .logbar > span { background: var(--line-strong); }
-
-.hint.error { color: var(--fail); }
-
-/* The leader story under the status. */
-.story {
-  min-height: 1.4em;
-  margin-top: var(--s2);
-  color: var(--ink-2);
-  font-size: var(--text-md);
-}
-.story-text { display: inline-block; animation: tell var(--medium) var(--ease-out); }
-
 .feed-item[data-tone="bad"] .feed-dot { background: var(--fail); }
 .feed-item[data-tone="bad"] .feed-text { color: var(--fail); font-weight: 600; }
 
-/* Motion ------------------------------------------------------------------ */
+/* Motion ---------------------------------------------------------------------- */
 
 @keyframes arrive {
-  from { background: var(--accent-soft); }
+  from { background: var(--surface-2); }
   to { background: transparent; }
 }
 @keyframes tick {
@@ -730,12 +811,16 @@ button.fault:disabled { border-style: dashed; border-color: var(--line-strong); 
   to { transform: none; opacity: 1; }
 }
 @keyframes ask {
-  from { opacity: 0.35; transform: scale(0.8); }
-  to { opacity: 1; transform: scale(1.15); }
+  from { opacity: 0.45; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1.1); }
 }
 @keyframes tell {
   from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: none; }
+}
+@keyframes lead-in {
+  from { box-shadow: inset 0 3px 0 var(--accent), 0 0 0 6px var(--halo-lead); }
+  to { box-shadow: inset 0 3px 0 var(--accent), 0 0 0 0 transparent; }
 }
 @keyframes role-in {
   from { transform: scale(0.8); opacity: 0; }
@@ -749,41 +834,71 @@ button.fault:disabled { border-style: dashed; border-color: var(--line-strong); 
   }
 }
 
-/* Wider screens ---------------------------------------------------------- */
+/* Wider screens ---------------------------------------------------------------- */
+
+/* With a mouse, buttons can be compact; a finger keeps 44px. */
+@media (pointer: fine) and (min-width: 48rem) {
+  button { min-height: var(--control); }
+  .bridge button.fault { min-height: var(--control); }
+  .segmented span { min-height: calc(var(--control) + 2px); }
+  .pages a { min-height: var(--control); }
+}
+
+@media (min-width: 40rem) {
+  .brand-page { display: inline; }
+  .brand-page::before {
+    content: "";
+    display: inline-block;
+    width: 1px;
+    height: 0.9em;
+    margin: 0 var(--s2) -0.1em var(--s1);
+    background: var(--chrome-line);
+  }
+  .pages { margin-left: var(--s3); }
+  .controls { justify-items: start; }
+  .controls-row > .rate,
+  .controls-row > button { flex: none; }
+  .segmented { display: inline-flex; }
+  .segmented label { flex: none; }
+}
 
 @media (min-width: 48rem) {
-  .topbar { padding: 0 var(--s5); }
-  .page { padding: var(--s6) var(--s5) var(--s7); gap: var(--s5); }
-  .status-title { font-size: var(--text-2xl); }
+  .topbar { position: sticky; top: 0; z-index: 2; }
+  .topbar-inner { padding: var(--s2) var(--s6); }
+  .setup { display: inline; }
+  .bridge-inner { padding: var(--s7) var(--s6) var(--s6); gap: var(--s6); }
+  .page { padding: var(--s6) var(--s6) var(--s8); }
   .counter-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .counter { padding: var(--s4) var(--s5); }
+  .counter { padding: var(--s5) var(--s5); }
   .counter:nth-child(odd) { border-right: 0; }
   .counter:nth-child(-n + 2) { border-bottom: 0; }
-  .counter + .counter { border-left: 1px solid var(--line); }
+  .counter + .counter { border-left: 1px solid var(--line-soft); }
+}
+
+@media (min-width: 60rem) {
+  /* Three across, even for one node: a single card keeps a card's width. */
+  .node-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (min-width: 64rem) {
-  .hero {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--s6);
+  .bridge-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: var(--s5) var(--s6);
   }
-  .controls { justify-items: end; text-align: right; }
-  .controls-row { justify-content: flex-end; }
   .board {
-    grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-    grid-template-areas:
-      "orders nodes"
-      "orders feed";
-    grid-template-rows: auto 1fr;
-    gap: var(--s4) var(--s5);
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    grid-template-areas: "orders feed";
+    gap: var(--s5);
   }
   /* An opened order sits at the top of the right column, beside the row
      that was clicked, so reading it needs no scrolling. */
   .board[data-detail] {
     grid-template-areas:
       "orders detail"
-      "orders nodes"
       "orders feed";
-    grid-template-rows: auto auto 1fr;
+    grid-template-rows: auto 1fr;
   }
 }

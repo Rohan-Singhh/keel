@@ -2,48 +2,114 @@
    The shop page (examples/order-flow/public/shop.css) copies these values;
    keep the two in step.
 
-   Direction: a chart room. Cool paper and navy ink from the harbour, crisp
-   1px rules, and one sharp accent, signal-flag amber, which only ever means
-   "in motion": a running step, the leader, the action that starts work.
-   Deep blue means done; red means failed or lost. Nothing else has colour.
+   Direction: a ship's bridge over a chart table. The top of the control
+   room is a deep navy band (the bridge): the cluster's status in big type
+   and the three nodes, lit like instruments. Below it the light ground
+   (the chart table) holds the totals, the orders and the log.
 
-   Contrast (WCAG, measured): ink on surface 16.6:1; ink-2 9.1:1; muted
-   5.4:1 on surface, 4.9:1 on bg; done 8.8:1; fail 6.5:1 (5.7:1 on
-   fail-soft); warn 6.3:1; accent-ink on accent-soft 8.5:1; ink on accent
-   9.2:1. */
+   Colour has four jobs and only these:
+     amber  #f2b705  in motion: a running step, the leader, the action
+                     that starts work (Start load, Place order);
+     navy   #1d4f6e  done;
+     red    #b3261e  failed or lost (a lighter red on the band);
+     green  #3ccf91  only the healthy dot and the Live pill.
+   Everything else is ink, grey and the band's blues.
+
+   Type: Space Grotesk for headings, the status word and big numbers;
+   Inter for text. Every number is tabular.
+
+   Contrast (WCAG 2.2, measured):
+   Light ground. ink on surface 17.0:1, on bg 15.7:1; ink-2 9.1:1; muted
+   5.4:1 on surface, 5.0:1 on bg; done 8.8:1 (7.4:1 on done-soft); fail
+   6.5:1 (5.7:1 on fail-soft); accent-ink on accent-soft 8.5:1; ink-2 on
+   neutral-soft 8.1:1; warn on accent-soft 5.8:1; ink on accent 9.8:1;
+   focus ring (focus) 4.5:1 on surface, 4.2:1 on bg; neutral bar 3.5:1.
+   The band. band-ink on band 15.9:1, on chrome 17.2:1; band-ink-2 12.4:1;
+   band-ink-3 9.3:1 (8.3:1 on the leader card); band-muted 6.3:1 on band,
+   5.6:1 on the leader card (its lowest), 6.8:1 on chrome; control edges
+   3.4:1 or more on every band surface; focus ring (accent) 8.8:1; the
+   status dots: live 8.0:1, accent 8.8:1, band-fail 5.7:1. Badges: leader
+   9.8:1, candidate 8.9:1, follower 9.6:1, down 8.4:1, cut 8.5:1. */
 :root {
   color-scheme: light;
 
-  --bg: #f3f5f6;
+  /* The light ground */
+  --bg: #f4f6f8;
   --surface: #ffffff;
-  --surface-2: #f7f9fa; /* panel headers, hover */
-  --ink: #10202a;
+  --surface-2: #f7f9fa; /* row hover */
+  --ink: #0e1e29;
   --ink-2: #364b56; /* secondary text */
   --muted: #5a6d77; /* tertiary text, labels */
-  --line: #dfe5e8;
+  --line: #e1e7eb; /* panel edges, an empty step */
+  --line-soft: #eef2f4; /* rules between rows */
   --line-strong: #c4cfd5;
+  --stage: #e6eef3; /* the shop's product stage */
 
   --accent: #f2b705;
   --accent-hover: #ffc61f;
   --accent-edge: #d49f00;
   --accent-soft: #fff4d2;
-  --accent-ink: #5c4300;
+  --accent-ink: #1f1700; /* text on amber */
+  --accent-soft-ink: #5c4300; /* text on accent-soft */
+  --accent-soft-edge: #f3dc94;
   --done: #1d4f6e;
   --done-soft: #e4eef4;
+  --done-edge: #cddde8;
   --fail: #b3261e;
   --fail-soft: #fcebe8;
-  --warn: #8a5300;
+  --fail-edge: #f2c4bd;
+  --warn: #8a5300; /* words for a retry, on light */
+  --neutral: #7a8b95; /* undone, refunded: neither done nor failed */
+  --neutral-soft: #eef1f3;
+  --focus: #9a6f00; /* amber, dark enough to see on white */
 
-  --font: "Segoe UI Variable Text", "Segoe UI Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", sans-serif;
-  --font-display: "Segoe UI Variable Display", "SF Pro Display", var(--font);
+  /* The band (the bridge) and the top bar */
+  --chrome: #0b1d29; /* top bar; wells inside the band */
+  --chrome-line: #1c3a4c;
+  --band: #0e2433;
+  --band-card: #112a39;
+  --band-card-lead: #132d3e;
+  --band-card-down: #1a1f26;
+  --band-edge: #23445a; /* card edges, wells */
+  --band-raised: #17344a; /* current nav item, hover */
+  --band-control: #55809a; /* outlined button edges */
+  --band-ink: #ffffff;
+  --band-ink-2: #dbe5eb;
+  --band-ink-3: #b7c8d3;
+  --band-muted: #8fa6b4;
+  --band-fail: #ff6b5e;
+  --band-fail-soft: #4a1b1b;
+  --band-fail-ink: #ffb4ab;
+  --band-fail-bar: #5a2a2a;
+  --band-amber-soft: #3d3410;
+  --band-amber-ink: #ffd666;
+  --band-follow: #4f8fb3; /* a follower's log bar */
+  --band-follow-ink: #cfe1ec;
+  --band-cut: #5d7686;
+  --band-cut-soft: #23394a;
+  --band-cut-ink: #cfdbe3;
+  --live: #3ccf91;
+  /* The status dot's halo, one per level */
+  --halo-wait: rgb(143 166 180 / 0.16);
+  --halo-ok: rgb(60 207 145 / 0.16);
+  --halo-warn: rgb(242 183 5 / 0.2);
+  --halo-down: rgb(255 107 94 / 0.18);
+  --halo-lead: rgb(242 183 5 / 0.35); /* a new leader's card, as it takes over */
 
-  /* Type scale (rem): small steps for UI, one big step for the status. */
-  --text-xs: 0.75rem; /* 12: meta, indexes */
-  --text-sm: 0.8125rem; /* 13: labels, step names, feed */
+  --font: "Inter", "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", sans-serif;
+  --font-display: "Space Grotesk", "Segoe UI Variable Display", "SF Pro Display", var(--font);
+
+  /* Type scale (rem) */
+  --text-xs: 0.75rem; /* 12: meta, step names, log index */
+  --text-sm: 0.8125rem; /* 13: notes, labels, chips */
+  --text-base: 0.875rem; /* 14: rows, the log, card notes */
   --text-md: 0.9375rem; /* 15: body */
-  --text-lg: 1.125rem; /* 18: panel numbers */
-  --text-xl: 1.75rem; /* 28: counters */
-  --text-2xl: 2.5rem; /* 40: the status */
+  --text-title: 1rem; /* 16: panel titles, the shop's button */
+  --text-lg: 1.125rem; /* 18: card numbers, the status line */
+  --text-xl: 1.5rem; /* 24: node names */
+  --text-2xl: 2.125rem; /* 34: the totals */
+  --text-3xl: 2.5rem; /* 40: the shop's product name */
+  --text-status: clamp(2.5rem, 9vw, 3.5rem); /* 40-56: the status word */
 
   /* Spacing: a 4px grid. */
   --s1: 0.25rem;
@@ -52,15 +118,27 @@
   --s4: 1rem;
   --s5: 1.5rem;
   --s6: 2rem;
-  --s7: 3rem;
+  --s7: 2.5rem;
+  --s8: 3rem;
+  --gap-step: 6px; /* between the bars of a step track */
+
+  --tap: 2.75rem; /* 44px: the smallest touch target */
+  --cta: 3.25rem; /* 52px: the shop's Place order */
+  --bar: 3.5rem; /* 56px: the top bar, panel headers */
+  --mark: 1.375rem; /* 22px: the Keel mark */
+  --page: 85rem; /* the control room's widest line */
+  --page-shop: 75rem; /* the shop's */
+  --control: 2.25rem; /* 36px: compact buttons with a mouse */
 
   --radius-sm: 6px;
   --radius: 8px;
-  --radius-lg: 12px;
-  --shadow-sm: 0 1px 2px rgb(16 32 42 / 0.06);
-  --shadow-md: 0 1px 2px rgb(16 32 42 / 0.05), 0 6px 16px -6px rgb(16 32 42 / 0.12);
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --shadow-sm: 0 1px 2px rgb(14 30 41 / 0.05);
 
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --fast: 160ms;
   --medium: 240ms;
+  --slow: 480ms;
 }

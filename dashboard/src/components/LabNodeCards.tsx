@@ -1,58 +1,35 @@
-// The three lab nodes, one card each: what the node is doing (role, term,
-// how far its log has come) and the four fault buttons. One amber rail
-// marks the leader; when leadership moves, the rail slides from the old
-// leader's card to the new one, so the eye follows the failover. Under
-// reduced motion it jumps; the status line tells the story in words.
+// The three lab nodes, side by side on the band, one card each: what the
+// node is doing (role, term, how far its log has come) and its two fault
+// buttons. The leader's card carries an amber edge and top line; when
+// leadership moves, the amber fades from the old leader's card into the
+// new one's, so the eye follows the failover. Under reduced motion it
+// switches at once; the status line tells the story in words.
 
-import { useLayoutEffect, useRef, useState } from "react";
 import type { LabCluster, LabNode } from "../api/types.ts";
-import { formatNumber } from "../format.ts";
+import { formatNumber, hostOf } from "../format.ts";
 import { cardState, logShare } from "../state/lab.ts";
 import type { LabAction, LabState } from "../state/useLab.ts";
-import { Panel } from "./Panel.tsx";
 
 export function LabNodeCards({ lab }: { lab: LabState }) {
   const cluster = lab.cluster;
   return (
-    <Panel id="nodes" className="nodes" title="Nodes" meta="3-node lab">
+    <section className="nodes" aria-labelledby="nodes-title">
+      <h2 id="nodes-title" className="visually-hidden">
+        Nodes
+      </h2>
       {cluster === undefined ? (
-        <div className="empty">
-          <p className="empty-title">keellab is not answering</p>
+        <div className="nodes-empty">
+          <p className="nodes-empty-title">keellab is not answering</p>
           <p>The cards come back as soon as it does.</p>
         </div>
       ) : (
-        <NodeList cluster={cluster} lab={lab} />
+        <ul className="node-grid">
+          {cluster.nodes.map((n) => (
+            <LabNodeCard key={n.id} node={n} cluster={cluster} lab={lab} />
+          ))}
+        </ul>
       )}
-    </Panel>
-  );
-}
-
-function NodeList({ cluster, lab }: { cluster: LabCluster; lab: LabState }) {
-  const list = useRef<HTMLUListElement>(null);
-  const [rail, setRail] = useState<{ top: number; height: number } | undefined>(undefined);
-
-  // Place the rail on the leader's card after every render (cards change
-  // height as their notes change); keep it where it was, faded, while there
-  // is no leader, so the next leader's rail slides from the old one.
-  useLayoutEffect(() => {
-    const li = list.current?.querySelector<HTMLElement>(`[data-node="${cluster.leader}"]`);
-    if (li === null || li === undefined) return;
-    const next = { top: li.offsetTop, height: li.offsetHeight };
-    setRail((r) => (r !== undefined && r.top === next.top && r.height === next.height ? r : next));
-  });
-
-  return (
-    <ul className="node-list lab" ref={list}>
-      <li
-        className="leader-rail"
-        aria-hidden="true"
-        data-on={cluster.leader !== "" || undefined}
-        style={rail ? { transform: `translateY(${rail.top}px)`, height: rail.height } : { opacity: 0 }}
-      />
-      {cluster.nodes.map((n) => (
-        <LabNodeCard key={n.id} node={n} cluster={cluster} lab={lab} />
-      ))}
-    </ul>
+    </section>
   );
 }
 
@@ -74,9 +51,12 @@ function LabNodeCard({ node, cluster, lab }: { node: LabNode; cluster: LabCluste
   );
 
   return (
-    <li className="node lab-node" data-node={node.id} data-kind={state.kind}>
+    <li className="node" data-node={node.id} data-kind={state.kind}>
       <div className="node-head">
-        <h3 className="node-id">{node.id}</h3>
+        <h3 className="node-name">
+          <span className="node-id">{node.id}</span>
+          <span className="node-addr">{hostOf(node.url)}</span>
+        </h3>
         {/* Keyed by state: a new badge plays its entrance once. */}
         <span key={state.kind} className="role" data-kind={state.kind}>
           {state.badge}
@@ -85,8 +65,8 @@ function LabNodeCard({ node, cluster, lab }: { node: LabNode; cluster: LabCluste
       <p id={noteId} className="node-note">
         {state.note}
       </p>
+      {stale && st !== undefined ? <p className="visually-hidden">Last known values:</p> : null}
       <dl className="facts" data-stale={stale || undefined}>
-        {stale && st !== undefined ? <span className="visually-hidden">Last known values:</span> : null}
         <div>
           <dt>Term</dt>
           <dd>{st ? formatNumber(st.term) : "–"}</dd>
@@ -101,19 +81,17 @@ function LabNodeCard({ node, cluster, lab }: { node: LabNode; cluster: LabCluste
         </div>
       </dl>
       <div className="logbar" aria-hidden="true">
-        <span style={{ transform: `scaleX(${share})` }} />
+        <span style={{ width: `${share * 100}%` }} />
       </div>
       <div className="faults">
-        <div className="fault-buttons">
-          {node.process === "stopped" ? button("restart", "Restart") : button("kill", "Kill")}
-          {node.cut ? button("heal", "Heal") : button("cut", "Cut network")}
-        </div>
-        {error !== undefined ? (
-          <p className="hint error" role="alert">
-            {error}
-          </p>
-        ) : null}
+        {node.process === "stopped" ? button("restart", "Restart") : button("kill", "Kill")}
+        {node.cut ? button("heal", "Heal") : button("cut", "Cut network")}
       </div>
+      {error !== undefined ? (
+        <p className="hint error" role="alert">
+          {error}
+        </p>
+      ) : null}
     </li>
   );
 }

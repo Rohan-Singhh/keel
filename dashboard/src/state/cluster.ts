@@ -27,3 +27,13 @@ export function clusterStatus(cluster: ClusterView | undefined): ClusterStatus {
   const who = `${leader.id} is the leader of term ${leader.term}.`;
   return { level: "ok", title: "Healthy", detail: total === 1 ? `One node; ${who}` : `${up} of ${total} nodes up; ${who}` };
 }
+
+/**
+ * What runs behind the page, for the top bar: the lab (its node count), or
+ * the node(s) read from /v1/cluster. undefined until either has answered.
+ */
+export function setupLine(labNodes: number | undefined, cluster: ClusterView | undefined): string | undefined {
+  if (labNodes !== undefined) return `${labNodes}-node lab on this machine`;
+  if (cluster === undefined) return undefined;
+  return cluster.nodes.length === 1 ? "Single node" : `${cluster.nodes.length}-node cluster`;
+}
