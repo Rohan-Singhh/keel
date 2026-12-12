@@ -1,0 +1,24 @@
+// GitHub Codespaces (or any dev container host): a Linux box with Go and
+// Node 24 that can run the three-node demo.
+//
+//   npm run demo -- -public        then open the "Control room" port
+//
+// Only the control room's port (5173) is forwarded. keellab serves the
+// control room, the lab API, /v1/* and /shop/* from it, so the nodes
+// (7070-7072) and the order app (3000) stay private to the container.
+{
+  "name": "keel",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers/features/go:1": { "version": "latest" },
+    "ghcr.io/devcontainers/features/node:1": { "version": "24" },
+    "ghcr.io/devcontainers/features/sshd:1": {}
+  },
+  "hostRequirements": { "cpus": 2 },
+  "postCreateCommand": "npm ci",
+  "forwardPorts": [5173],
+  "portsAttributes": {
+    "5173": { "label": "Control room", "onAutoForward": "notify" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "ignore" }
+}
