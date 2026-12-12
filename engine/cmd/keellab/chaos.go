@@ -234,7 +234,28 @@ func runChaos(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 	}
+	if p := chaosProblems(r.Check); len(p) > 0 {
+		return fmt.Errorf("the checker found problems: %s", strings.Join(p, ", "))
+	}
 	return nil
+}
+
+// chaosProblems lists what makes a run fail: anything lost, duplicated,
+// stray, unreadable, or an in-stock order refunded. Empty: a clean run.
+func chaosProblems(c VerifyReport) []string {
+	var p []string
+	for _, x := range []struct {
+		name string
+		n    int
+	}{
+		{"lost", c.Lost}, {"duplicated", c.Duplicated}, {"stray effects", c.StrayEffects},
+		{"bad lines", c.BadLines}, {"unexpected refunds", c.UnexpectedRefunds},
+	} {
+		if x.n > 0 {
+			p = append(p, fmt.Sprintf("%s %d", x.name, x.n))
+		}
+	}
+	return p
 }
 
 func chaosRun(ctx context.Context, f chaosFlags, out io.Writer) (ChaosReport, error) {
@@ -390,11 +411,13 @@ func chaosRun(ctx context.Context, f chaosFlags, out io.Writer) (ChaosReport, er
 	if err := waitSettled(ctx, lab, 60*time.Second); err != nil {
 		return rep, err
 	}
-	if err := waitDrained(ctx, lab, load.Submitted+load.Failed, 10*time.Minute); err != nil {
-		fmt.Fprintf(out, "not every workflow finished in time: %v (the checker will say which)\n", err)
-	}
+	drainErr := waitDrained(ctx, lab, load.Submitted+load.Failed, 10*time.Minute)
 	rep.DrainSec = time.Since(start).Seconds()
-	fmt.Fprintf(out, "%6.1fs  settled; every workflow finished; running the checker\n", rep.DrainSec)
+	if drainErr != nil {
+		fmt.Fprintf(out, "%6.1fs  settled, but not every workflow finished in time: %v; running the checker (it will say which)\n", rep.DrainSec, drainErr)
+	} else {
+		fmt.Fprintf(out, "%6.1fs  settled; every workflow finished; running the checker\n", rep.DrainSec)
+	}
 
 	var check VerifyReport
 	if err := postJSONTimeout(ctx, app+"/load/verify", map[string]int{"waitMs": 120_000}, &check, 5*time.Minute); err != nil {

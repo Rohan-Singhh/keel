@@ -113,3 +113,16 @@ func TestChaosReportCarriesUnexpectedRefunds(t *testing.T) {
 		t.Fatalf("report does not show the unexpected refund:\n%s", out.String())
 	}
 }
+
+// A run whose checker found a problem must fail (non-zero exit), so a
+// script or CI cannot mistake it for a clean run.
+func TestChaosProblems(t *testing.T) {
+	if p := chaosProblems(VerifyReport{Completed: 10}); len(p) != 0 {
+		t.Fatalf("clean run reported %v", p)
+	}
+	got := chaosProblems(VerifyReport{Lost: 1, Duplicated: 2, StrayEffects: 3, BadLines: 4, UnexpectedRefunds: 5})
+	want := []string{"lost 1", "duplicated 2", "stray effects 3", "bad lines 4", "unexpected refunds 5"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("problems = %v, want %v", got, want)
+	}
+}
