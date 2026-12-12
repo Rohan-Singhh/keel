@@ -28,7 +28,7 @@ export function App() {
 
   return (
     <>
-      <TopBar stream={stream.stream} setup={setup} />
+      <TopBar stream={stream.stream} setup={setup} publicDemo={lab.cluster?.public === true} />
       <main>
         {/* The bridge: is the cluster healthy, the load, and the nodes. */}
         <section className="bridge" aria-labelledby="status-title">

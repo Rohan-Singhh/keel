@@ -15,6 +15,10 @@ describe("shopPageUrl", () => {
   it("uses the shop's port when the dev server was told another one", () => {
     expect(shopPageUrl({ protocol: "http:", hostname: "127.0.0.1" }, "3100")).toBe("http://127.0.0.1:3100/");
   });
+
+  it("is keellab's /shop/ on the public demo, where no other port is reachable", () => {
+    expect(shopPageUrl({ protocol: "https:", hostname: "1-2-3-4.sslip.io" }, undefined, true)).toBe("/shop/");
+  });
 });
 
 describe("hostOf", () => {

@@ -15,9 +15,11 @@ interface Props {
   stream: StreamState;
   /** What runs on this machine, in words; undefined until known. */
   setup?: string | undefined;
+  /** The public demo (keellab -public): the shop is reached through keellab. */
+  publicDemo?: boolean;
 }
 
-export function TopBar({ stream, setup }: Props) {
+export function TopBar({ stream, setup, publicDemo = false }: Props) {
   return (
     <header className="topbar">
       <div className="topbar-inner">
@@ -34,7 +36,7 @@ export function TopBar({ stream, setup }: Props) {
           <a href="/" aria-current="page">
             Cluster
           </a>
-          <a href={shopPageUrl(window.location)}>Shop</a>
+          <a href={shopPageUrl(window.location, undefined, publicDemo)}>Shop</a>
         </nav>
         <div className="topbar-end">
           {setup ? <span className="setup">{setup}</span> : null}

@@ -186,4 +186,6 @@ export interface LabCluster {
   health: "healthy" | "electing" | "no_majority";
   last_change?: LeaderChange;
   now: number;
+  /** keellab demo -public: only keellab's port is reachable, so the shop is at /shop/. */
+  public?: boolean;
 }
