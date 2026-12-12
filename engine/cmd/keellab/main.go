@@ -5,7 +5,9 @@
 //	keellab start    [-bin bin/keeld] [-data data/lab] [-base-port 7070]
 //	                 [-addr 127.0.0.1:5173] [-dashboard dashboard/dist]
 //	                 [-shop http://127.0.0.1:3000]
-//	keellab demo     [-root .] [-fresh]
+//	keellab demo     [-root .] [-fresh] [-addr 127.0.0.1:5173] [-public]
+//	                 [-base-port 7070] [-app-port 3000]
+//	keellab build    [-root .]
 //	keellab failover [-runs 10] [-bin bin/keeld] [-base-port 7070]
 //	keellab chaos    [-seed N] [-orders 10000] [-rate 50] [-workers 2]
 //	                 [-faults=true] [-fault-every 4s] [-json FILE]
@@ -13,7 +15,9 @@
 //
 // start: the three nodes (n1-n3 on base-port..base-port+2) and the lab
 // server. demo: build everything, then start the nodes, the order app, the
-// order workers and the lab server, and print the URL (npm run demo).
+// order workers and the lab server, and print the URL (npm run demo);
+// with -public, safe enough to put on the internet (public.go). build:
+// only the demo's build step.
 // failover: kill the leader again and again and print how long each
 // failover took (docs/design/05-cluster.md, "Tests"). chaos: place orders
 // while killing and cutting nodes and killing workers, then run the
@@ -60,7 +64,7 @@ func main() {
 	}
 }
 
-const usage = "usage: keellab start|demo|failover|chaos|bench [flags]  (keellab <command> -h for flags)"
+const usage = "usage: keellab start|demo|build|failover|chaos|bench [flags]  (keellab <command> -h for flags)"
 
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
@@ -71,6 +75,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return runStart(ctx, args[1:], out)
 	case "demo":
 		return runDemo(ctx, args[1:], out)
+	case "build":
+		return runBuild(ctx, args[1:], out)
 	case "failover":
 		return runFailover(ctx, args[1:], out)
 	case "chaos":
@@ -115,6 +121,7 @@ func checkPortsFree(addrs ...string) error {
 type labFlags struct {
 	bin, data, addr, dist, shop string
 	base                        int
+	public                      bool // keellab demo -public
 }
 
 func runStart(ctx context.Context, args []string, out io.Writer) error {
@@ -153,14 +160,22 @@ func serveLab(ctx context.Context, f labFlags, extra func(*Supervisor, []string)
 	if err := sup.StartAll(); err != nil {
 		return err
 	}
+	ctx, cancel := context.WithCancel(ctx) // ends the lab's and the healer's loops on any return
+	defer cancel()
 	lab := NewLab(sup, 100*time.Millisecond)
+	lab.public = f.public
 	go lab.Run(ctx)
+	var handler http.Handler = NewServer(sup, lab, f.dist, f.shop)
+	if f.public {
+		handler = newPublicGuard(time.Now).wrap(handler)
+		go runHealer(ctx, sup, &healer{after: healAfter}, healEvery, time.Now, out)
+	}
 
 	ln, err := net.Listen("tcp", f.addr)
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: NewServer(sup, lab, f.dist, f.shop), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	defer srv.Close()
@@ -179,7 +194,11 @@ func serveLab(ctx context.Context, f labFlags, extra func(*Supervisor, []string)
 	if f.shop != "" && extra != nil {
 		fmt.Fprintf(out, "Shop:         %s\n", f.shop)
 	}
-	fmt.Fprintf(out, "Nodes:        %s, %s, %s\nPress Ctrl-C to stop everything.\n\n", urls[0], urls[1], urls[2])
+	fmt.Fprintf(out, "Nodes:        %s, %s, %s\n", urls[0], urls[1], urls[2])
+	if f.public {
+		fmt.Fprintf(out, "Public mode:  /v1 read-only, buttons rate limited, broken nodes mended after %s, load runs capped\n", healAfter)
+	}
+	fmt.Fprint(out, "Press Ctrl-C to stop everything.\n\n")
 
 	select {
 	case <-ctx.Done():

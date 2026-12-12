@@ -16,10 +16,18 @@ import (
 // runDemo is the one-command demo: build keeld, the SDK, the order app and
 // the control room, then start the three nodes, the order app and its
 // workers (pointed at all three nodes), and the lab server.
+//
+// Only -addr may leave 127.0.0.1: the nodes and the order app always stay
+// on loopback, reached through keellab's /v1 and /shop proxies. -public is
+// for a demo strangers can reach (see public.go and deploy/README.md).
 func runDemo(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("keellab demo", flag.ContinueOnError)
 	root := fs.String("root", ".", "repository root")
 	fresh := fs.Bool("fresh", false, "delete data/lab first, to start from an empty cluster")
+	addr := fs.String("addr", "127.0.0.1:5173", "where keellab serves the control room, the lab API and the proxies")
+	base := fs.Int("base-port", 7070, "n1 listens on 127.0.0.1 here, n2 and n3 on the next two ports")
+	appPort := fs.Int("app-port", 3000, "the order app listens on 127.0.0.1 here")
+	public := fs.Bool("public", false, "public mode: /v1 read-only, buttons rate limited, broken nodes mended after 60 s, load runs capped")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -28,14 +36,19 @@ func runDemo(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	f := labFlags{
-		bin:  filepath.Join(r, "bin", exe("keeld")),
-		data: filepath.Join(r, "data", "lab"),
-		addr: "127.0.0.1:5173",
-		dist: filepath.Join(r, "dashboard", "dist"),
-		shop: "http://127.0.0.1:3000",
-		base: 7070,
+		bin:    filepath.Join(r, "bin", exe("keeld")),
+		data:   filepath.Join(r, "data", "lab"),
+		addr:   *addr,
+		dist:   filepath.Join(r, "dashboard", "dist"),
+		shop:   fmt.Sprintf("http://127.0.0.1:%d", *appPort),
+		base:   *base,
+		public: *public,
 	}
-	if err := checkPortsFree("127.0.0.1:5173", "127.0.0.1:3000", "127.0.0.1:7070", "127.0.0.1:7071", "127.0.0.1:7072"); err != nil {
+	ports := []string{f.addr, strings.TrimPrefix(f.shop, "http://")}
+	for _, n := range specs(f.data, f.base) {
+		ports = append(ports, n.Addr)
+	}
+	if err := checkPortsFree(ports...); err != nil {
 		return err
 	}
 	if *fresh {
@@ -56,8 +69,11 @@ func runDemo(ctx context.Context, args []string, out io.Writer) error {
 	extra := func(sup *Supervisor, urls []string) (<-chan string, error) {
 		env := []string{
 			"KEEL_URLS=" + strings.Join(urls, ","),
-			"PORT=3000",
+			fmt.Sprintf("PORT=%d", *appPort),
 			"DATA_DIR=" + filepath.Join(r, "data", "lab", "order-flow"),
+		}
+		if f.public {
+			env = append(env, publicLoadEnv...)
 		}
 		app, err := sup.Spawn("app", node, []string{filepath.Join(r, "examples", "order-flow", "dist", "app.js")}, env, regexp.MustCompile(`listening on`))
 		if err != nil {
@@ -79,6 +95,21 @@ func runDemo(ctx context.Context, args []string, out io.Writer) error {
 		return died, nil
 	}
 	return serveLab(ctx, f, extra, out)
+}
+
+// runBuild is keellab build: only the demo's build step, so a deploy can
+// build (and fail) before it starts the service.
+func runBuild(ctx context.Context, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("keellab build", flag.ContinueOnError)
+	root := fs.String("root", ".", "repository root")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	r, err := filepath.Abs(*root)
+	if err != nil {
+		return err
+	}
+	return build(ctx, r, out)
 }
 
 // build compiles everything the demo runs, each step's output shown.

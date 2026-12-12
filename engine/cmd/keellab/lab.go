@@ -46,6 +46,9 @@ type ClusterState struct {
 	Health string        `json:"health"`
 	Change *LeaderChange `json:"last_change,omitempty"`
 	Now    int64         `json:"now"` // keellab's clock, unix ms, for "since" on the page
+	// Public: keellab demo -public. The page then links to the shop through
+	// keellab (/shop/), the only port a public deploy exposes.
+	Public bool `json:"public,omitempty"`
 }
 
 // Lab polls every node's /raft/status and keeps the cluster state and the
@@ -54,6 +57,7 @@ type Lab struct {
 	sup    *Supervisor
 	every  time.Duration
 	client *http.Client
+	public bool // reported in ClusterState; set before Run
 
 	mu     sync.Mutex
 	state  ClusterState
@@ -104,6 +108,7 @@ func (l *Lab) State() ClusterState {
 		st.Change = &c
 	}
 	st.Now = time.Now().UnixMilli()
+	st.Public = l.public
 	return st
 }
 
