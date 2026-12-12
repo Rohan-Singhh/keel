@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -106,7 +107,10 @@ func runFailover(ctx context.Context, args []string, out io.Writer) error {
 			return nil
 		}
 	}
-	fmt.Fprintf(out, "\nnew leader serving:       %s\n", summary(elected))
+	// "Serving" is when keellab's poll (every 10 ms, three HTTP status
+	// requests) first saw the new leader serve, so it can trail the first
+	// acknowledged write by a poll; the write time is the exact one.
+	fmt.Fprintf(out, "\nnew leader seen serving:  %s\n", summary(elected))
 	fmt.Fprintf(out, "first write acknowledged: %s\n", summary(written))
 	return nil
 }
@@ -136,8 +140,13 @@ func waitCaughtUp(ctx context.Context, lab *Lab, id string) error {
 func summary(ds []time.Duration) string {
 	s := slices.Clone(ds)
 	slices.Sort(s)
-	return fmt.Sprintf("min %d ms, median %d ms, max %d ms (%d runs)",
-		s[0].Milliseconds(), s[len(s)/2].Milliseconds(), s[len(s)-1].Milliseconds(), len(s))
+	// The median of an even count is the mean of the middle two.
+	mid := float64(s[len(s)/2].Milliseconds())
+	if len(s)%2 == 0 {
+		mid = float64(s[len(s)/2-1].Milliseconds()+s[len(s)/2].Milliseconds()) / 2
+	}
+	return fmt.Sprintf("min %d ms, median %s ms, max %d ms (%d runs)",
+		s[0].Milliseconds(), strconv.FormatFloat(mid, 'f', -1, 64), s[len(s)-1].Milliseconds(), len(s))
 }
 
 // leaderClient submits jobs as the SDK does: follow 421 to the named

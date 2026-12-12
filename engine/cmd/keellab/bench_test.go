@@ -35,3 +35,22 @@ func TestParseClients(t *testing.T) {
 		}
 	}
 }
+
+// The median of an even number of runs is the mean of the middle two
+// (review fix, stage 6: summary printed the upper one, 615 ms for 20
+// failover runs whose median is 604.5 ms).
+func TestSummaryMedian(t *testing.T) {
+	ms := func(v ...int) []time.Duration {
+		var out []time.Duration
+		for _, x := range v {
+			out = append(out, time.Duration(x)*time.Millisecond)
+		}
+		return out
+	}
+	if got := summary(ms(615, 468, 594, 815)); got != "min 468 ms, median 604.5 ms, max 815 ms (4 runs)" {
+		t.Fatalf("even: %q", got)
+	}
+	if got := summary(ms(3, 1, 2)); got != "min 1 ms, median 2 ms, max 3 ms (3 runs)" {
+		t.Fatalf("odd: %q", got)
+	}
+}
