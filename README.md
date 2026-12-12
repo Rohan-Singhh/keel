@@ -59,8 +59,8 @@ No snapshots (restart replays the whole log), no membership changes, reads can b
 ## Run the tests
 
 ```sh
-cd engine && go vet ./... && go test ./... -count=1     # 221 Go tests: wal crash test, Raft simulation (400 schedules), real-process failover
-cd .. && npm install && npm test --workspaces --if-present   # SDK 37, order app 40, control room 71 (they build and start real keeld)
+cd engine && go vet ./... && go test ./... -count=1     # 227 Go tests: wal crash test, Raft simulation (400 schedules), real-process failover
+cd .. && npm install && npm test --workspaces --if-present   # SDK 37, order app 47, control room 72 (they build and start real keeld)
 npm run build -w dashboard
 ```
 
@@ -85,7 +85,7 @@ Needs Go 1.27 or newer.
 
 ```sh
 cd engine
-go test ./...                                   # 221 tests, includes the crash test and the Raft simulation
+go test ./...                                   # 227 tests, includes the crash test and the Raft simulation
 go run ./cmd/keeld -data ../data/node1          # prints: keeld listening on http://127.0.0.1:7070
 ```
 
@@ -176,7 +176,7 @@ curl -X POST localhost:3000/load/verify -d '{"waitMs":30000}'
 # {"submitted":200,"completed":200,"compensated":0,"lost":0,"duplicated":0,...}
 ```
 
-Settings are environment variables: `KEEL_URLS` (comma separated, every node of a cluster) or `KEEL_URL` (default `http://127.0.0.1:7070`), `PORT` (3000), `DATA_DIR` (`data/order-flow` inside `examples/order-flow` when started with `npm run`; holds `orders.jsonl` and `effects.jsonl`), and for the workers `WORK_MS` (200), `CONCURRENCY` (8), `LEASE_MS` (5000). `npm test -w @keel/order-flow` runs 40 tests, including an end-to-end run that kills and restarts the worker process mid-load and requires lost 0, duplicated 0.
+Settings are environment variables: `KEEL_URLS` (comma separated, every node of a cluster) or `KEEL_URL` (default `http://127.0.0.1:7070`), `PORT` (3000), `DATA_DIR` (`data/order-flow` inside `examples/order-flow` when started with `npm run`; holds `orders.jsonl` and `effects.jsonl`), and for the workers `WORK_MS` (200), `CONCURRENCY` (8), `LEASE_MS` (5000). `LOAD_MAX_SECONDS` and `LOAD_MAX_RATE` cap each load run (unset: no cap; the public mode below sets them). `npm test -w @keel/order-flow` runs 47 tests, including an end-to-end run that kills and restarts the worker process mid-load and requires lost 0, duplicated 0.
 
 ## Run the control room
 
@@ -208,7 +208,7 @@ What you see at http://127.0.0.1:5173, top to bottom. The top of the page is a n
 
 A demo run: pick 2 a second and press Start load to watch single orders walk through their steps; switch to 50 to load the node; place an order with "Simulate out of stock" in the shop to watch a refund (the order's charge bar turns grey: undone); press Stop load, then Verify, and Lost and Duplicated read 0. The shop page at port 3000 uses the same design.
 
-`npm test -w @keel/dashboard` runs 71 tests: the SSE parser, the HTTP and lab clients, the reducer, the feed wording, the cluster and lab status, the leader story, the links between the pages, and a smoke test against a real keeld. How the page works: [docs/design/04-control-room.md](docs/design/04-control-room.md) and [the tour](docs/tour/04-control-room.md).
+`npm test -w @keel/dashboard` runs 72 tests: the SSE parser, the HTTP and lab clients, the reducer, the feed wording, the cluster and lab status, the leader story, the links between the pages, and a smoke test against a real keeld. How the page works: [docs/design/04-control-room.md](docs/design/04-control-room.md) and [the tour](docs/tour/04-control-room.md).
 
 ## Run the three-node lab
 
@@ -231,3 +231,20 @@ bin/keellab failover -runs 10    # after one npm run demo has built bin/; kills 
 ```
 
 Measured on one laptop over 20 runs (2026-12-12): 468 to 815 ms, median 604.5 ms ([benchmarks.md](docs/results/benchmarks.md)). Most of it is the election timeout (500 to 1000 ms). How it works: [docs/design/05-cluster.md](docs/design/05-cluster.md) and [the tour](docs/tour/05-cluster.md).
+
+### Public mode
+
+To let other people press the buttons (a shared demo, a Codespace with a forwarded port), start the lab with `-public`:
+
+```sh
+npm run demo -- -public          # add -addr 0.0.0.0:5173 if the port must be reachable from outside the machine
+```
+
+Only keellab's port needs to be reachable: the nodes and the order app stay on 127.0.0.1, behind keellab's `/v1` and `/shop` proxies, and the control room links to the shop at `/shop/`. Public mode is meant to keep the demo working for the next visitor, not to make Keel safe on the internet (it still has no authentication or TLS):
+
+- `/v1` is read-only: only GET and HEAD reach the cluster; anything else gets 403 `read_only`. The control room only reads; orders come in through the shop.
+- The node buttons take one press every 2 s, for everyone together; the shop's writes 5 at once, then 2 a second; Verify one every 5 s. Over the limit: 429 `rate_limited`, shown under the button.
+- A node killed or cut for 60 s is restarted or healed by keellab itself.
+- A load run stops after 60 s, and a rate above 50 orders a second is lowered to 50.
+
+`keellab demo` also takes `-base-port` (7070) and `-app-port` (3000), and `keellab build -root .` runs only the build step.

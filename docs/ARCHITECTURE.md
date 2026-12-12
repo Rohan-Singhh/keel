@@ -10,6 +10,7 @@ This page shows what exists after all six stages. Measured numbers: [docs/result
      ├─ GET /lab/cluster: polls every node's /raft/status each 250 ms; health and the leader story
      ├─ POST /lab/nodes/{id}/kill|restart|cut|heal  (cut: /lab/partition on every node; restart cut: keeld -block)
      ├─ /v1/* proxied to the serving leader (503 no_leader when there is none); /shop/* to the order app
+     ├─ -public: /v1 read-only, buttons and shop writes rate limited, nodes mended after 60 s (public.go)
      └─ serves dashboard/dist: the control room, with three node cards in lab mode
    examples/order-flow (app + workers) and sdk-ts: KeelClient({urls: [n1, n2, n3]}) follows the leader
             │  HTTP + JSON  (SSE for /v1/events)
