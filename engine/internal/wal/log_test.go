@@ -441,3 +441,91 @@ func TestZeroLengthFollowedByDataIsCorrupt(t *testing.T) {
 		t.Fatalf("err = %v, want ErrCorrupt", err)
 	}
 }
+
+// Power loss during the last, unsynced batch: the file system may have
+// extended the file while some of the batch's pages read back as zeros.
+// The bad last record followed only by zeros is a torn tail and is cut;
+// nothing after it was ever acknowledged. (Review fix, stage 6: these
+// were refused as ErrCorrupt.)
+func TestBadLastRecordFollowedByZerosIsATornTail(t *testing.T) {
+	data, end4 := fiveRecordSegment(t)
+	zeros := make([]byte, 4096)
+	cases := map[string][]byte{
+		// Record 5's payload partly zeroed, then 4 KiB of zeros.
+		"payload partly zeroed": func() []byte {
+			d := append([]byte(nil), data...)
+			for i := len(d) - 4; i < len(d); i++ {
+				d[i] = 0
+			}
+			return append(d, zeros...)
+		}(),
+		// Only record 5's length was written, then zeros.
+		"only the length written": append(append([]byte(nil), data[:end4+4]...), zeros...),
+		// A length no record can have (the page held garbage), then zeros.
+		"impossible length, then zeros": func() []byte {
+			d := append([]byte(nil), data[:end4]...)
+			d = append(d, 0xFF, 0xFF, 0xFF, 0xFF)
+			return append(d, zeros...)
+		}(),
+	}
+	for name, d := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, segmentName(1)), d, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			l, err := Open(dir, Options{})
+			if err != nil {
+				t.Fatalf("Open: %v, want the tail cut", err)
+			}
+			defer l.Close()
+			if l.LastIndex() != 4 {
+				t.Fatalf("LastIndex = %d, want 4", l.LastIndex())
+			}
+		})
+	}
+}
+
+// But anything that is not zero after the bad record is damage: data
+// after the zeros, or non-zero bytes right after it.
+func TestBadLastRecordFollowedByDataIsCorrupt(t *testing.T) {
+	data, end4 := fiveRecordSegment(t)
+	cases := map[string][]byte{
+		"data after the zeros": func() []byte {
+			d := append([]byte(nil), data...)
+			for i := len(d) - 4; i < len(d); i++ {
+				d[i] = 0
+			}
+			d = append(d, make([]byte, 4096)...)
+			d[len(d)-1] = 7
+			return d
+		}(),
+		"non-zero bytes right after the bad record": func() []byte {
+			d := append([]byte(nil), data...)
+			d[len(d)-1] ^= 0xFF // record 5 fails its checksum
+			return append(d, 1, 2, 3, 4)
+		}(),
+		"impossible length, then data": func() []byte {
+			d := append([]byte(nil), data[:end4]...)
+			d = append(d, 0xFF, 0xFF, 0xFF, 0xFF)
+			d = append(d, make([]byte, 100)...)
+			d[len(d)-50] = 9
+			return d
+		}(),
+	}
+	for name, d := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, segmentName(1)), d, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			l, err := Open(dir, Options{})
+			if !errors.Is(err, ErrCorrupt) {
+				if l != nil {
+					l.Close()
+				}
+				t.Fatalf("Open: err = %v, want ErrCorrupt", err)
+			}
+		})
+	}
+}

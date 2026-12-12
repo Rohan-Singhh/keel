@@ -84,16 +84,21 @@ type scanResult struct {
 }
 
 // tornAt decides what the bad record starting at off is. It is a torn
-// write (true: safe to cut) only if the file ends inside it, or
-// exactly at its claimed end: a crash mid-write leaves the last batch
-// short, never followed by more data. Zeros after it count as no data (a
-// file system may extend a file before its bytes land, and a record is
-// never zero length). Anything else is damage (false): cutting there
-// would drop records after it that were synced and acknowledged.
+// write (true: safe to cut) only if nothing but zeros follows it: the file
+// ends inside it or at its claimed end, or everything after its claimed end
+// is zero. A crash mid-write leaves the last batch short, never followed
+// by more data, and zeros count as no data: a file system may extend a
+// file before its bytes land (power loss on NTFS reads such pages back as
+// zeros), and a record is never zero length. A length no record can have
+// is checked from just after the header. Anything else is damage (false):
+// cutting there would drop records after it that were synced and
+// acknowledged.
 //
 // (Review fix, stage 6: any bad record in the last segment used to be cut,
 // so one flipped byte in the middle silently dropped acknowledged records,
-// and on a cluster a node could forget entries it had promised the leader.)
+// and on a cluster a node could forget entries it had promised the leader.
+// Second review fix: a bad last record followed only by zeros was then
+// refused, though it is the torn tail of a batch never acknowledged.)
 func tornAt(f *os.File, off int64) (bool, error) {
 	st, err := f.Stat()
 	if err != nil {
@@ -116,11 +121,14 @@ func tornAt(f *os.File, off int64) (bool, error) {
 		}
 		return zeros, nil
 	case length > MaxPayload:
-		return false, nil // never written by this log
-	case off+headerSize+length >= size:
-		return true, nil // the file ends inside (or right at the end of) the bad record
+		// Never written by this log: garbage, torn only if zeros follow.
+		return allZero(f, off+headerSize, size)
 	default:
-		return false, nil // more data follows the bad record
+		end := off + headerSize + length
+		if end >= size {
+			return true, nil // the file ends inside (or right at the end of) the bad record
+		}
+		return allZero(f, end, size) // zeros after it: torn; data: damage
 	}
 }
 
