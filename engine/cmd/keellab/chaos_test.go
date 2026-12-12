@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -95,5 +97,19 @@ func TestElectionsCountsNewLeaderTerms(t *testing.T) {
 	}
 	if got := e.count(); got != 3 { // terms 2, 4, 5 after the first leader (term 1)
 		t.Fatalf("elections = %d, want 3", got)
+	}
+}
+
+// The checker's unexpected refunds (in-stock orders that were refunded)
+// reach the report, decoded from the order app's JSON and printed.
+func TestChaosReportCarriesUnexpectedRefunds(t *testing.T) {
+	var c VerifyReport
+	if err := json.Unmarshal([]byte(`{"compensated":1001,"unexpectedRefunds":1}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	printChaos(&out, ChaosReport{Check: c, Injected: map[FaultKind]int{}})
+	if !strings.Contains(out.String(), "compensated 1001 (1 not out of stock)") {
+		t.Fatalf("report does not show the unexpected refund:\n%s", out.String())
 	}
 }

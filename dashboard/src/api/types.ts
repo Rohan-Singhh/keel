@@ -120,6 +120,8 @@ export interface VerifyReport {
   submitted: number;
   /** Placed orders whose start never reached the cluster (nothing ran). Not lost. */
   failedSubmits: number;
+  /** Refunded orders that were not placed out of stock (optional: older order apps do not send it). */
+  unexpectedRefunds?: number;
   completed: number;
   compensated: number;
   lost: number;

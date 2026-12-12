@@ -154,6 +154,9 @@ type VerifyReport struct {
 	StrayEffects     int `json:"strayEffects"`
 	Redeliveries     int `json:"redeliveries"`
 	BadLines         int `json:"badLines"`
+	// In-stock orders that were refunded: a step exhausted its attempts.
+	// Not lost, but an order not delivered; counted in Compensated.
+	UnexpectedRefunds int `json:"unexpectedRefunds"`
 }
 
 // ChaosReport is what one run prints (and appends to -json).
@@ -410,7 +413,7 @@ func printChaos(out io.Writer, r ChaosReport) {
 	c := r.Check
 	fmt.Fprintf(out, "\n== chaos run, seed %d (%s) ==\n", r.Seed, r.Date)
 	fmt.Fprintf(out, "placed %d   submitted %d   failed submits %d   placement failures %d\n", c.Placed, c.Submitted, c.FailedSubmits, r.PlaceFailed)
-	fmt.Fprintf(out, "completed %d   compensated %d\n", c.Completed, c.Compensated)
+	fmt.Fprintf(out, "completed %d   compensated %d (%d not out of stock)\n", c.Completed, c.Compensated, c.UnexpectedRefunds)
 	fmt.Fprintf(out, "LOST %d   (unfinished %d, failed %d, unknown to the cluster %d, missing an effect %d)\n", c.Lost, c.Unfinished, c.Failed, c.MissingWorkflows, c.MissingEffects)
 	fmt.Fprintf(out, "DUPLICATED %d   stray effects %d   bad lines %d   redeliveries %d\n", c.Duplicated, c.StrayEffects, c.BadLines, c.Redeliveries)
 	var parts []string

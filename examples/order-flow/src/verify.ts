@@ -51,6 +51,14 @@ export interface VerifyReport {
   redeliveries: number;
   /** Lines in the effects file that are not a whole effect. */
   badLines: number;
+  /**
+   * Orders refunded (workflow compensated) that were not placed out of
+   * stock. Not lost: a step that exhausts its attempts (workers killed
+   * mid-step, say) fails for good and the order is refunded, which is the
+   * engine doing its job. But an in-stock order was not delivered, so a
+   * run reports it rather than hiding it among the out-of-stock refunds.
+   */
+  unexpectedRefunds: number;
 }
 
 /** What the tally needs from a workflow. */
@@ -124,6 +132,7 @@ export function tally(
     strayEffects: 0,
     redeliveries: 0,
     badLines: effects.badLines,
+    unexpectedRefunds: 0,
   };
   const known = new Set(started.map((o) => o.orderId));
   for (const [orderId, perOrder] of counts) {
@@ -146,6 +155,7 @@ export function tally(
       continue;
     }
     r.redeliveries += w.lease_expired;
+    if (w.status === "compensated" && !o.outOfStock) r.unexpectedRefunds++;
 
     let missing = 0;
     let extra = 0;

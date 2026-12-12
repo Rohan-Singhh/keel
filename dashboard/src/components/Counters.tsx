@@ -5,7 +5,7 @@
 import type { StatsView } from "../api/types.ts";
 import { formatNumber, formatTime } from "../format.ts";
 import type { Checked } from "../state/useLoadControls.ts";
-import { effectsVerdict, failedSubmitsNote } from "../state/verdict.ts";
+import { effectsVerdict, failedSubmitsNote, unexpectedRefundsNote } from "../state/verdict.ts";
 
 interface Props {
   stats: StatsView | undefined;
@@ -27,7 +27,7 @@ export function Counters({ stats, checked }: Props) {
       <dl className="counter-grid">
         <Counter label="Submitted" value={submitted} note="Live" />
         <Counter label="Completed" value={w?.completed} note={refunded > 0 ? `Live, plus ${formatNumber(refunded)} refunded` : "Live"} />
-        <Counter label="Lost" value={r?.lost} note={[lostNote(checked) ?? checkedNote, r && failedSubmitsNote(r)].filter(Boolean).join("; ")} state={verdict(r?.lost)} />
+        <Counter label="Lost" value={r?.lost} note={[lostNote(checked) ?? checkedNote, r && failedSubmitsNote(r), r && unexpectedRefundsNote(r)].filter(Boolean).join("; ")} state={verdict(r?.lost)} />
         <Counter label="Duplicated" value={r?.duplicated} note={effects?.problems.length ? `${effects.problems.join("; ")} (${checkedNote.toLowerCase()})` : checkedNote} state={effects?.state} />
       </dl>
     </section>

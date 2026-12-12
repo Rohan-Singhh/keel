@@ -46,7 +46,30 @@ describe("tally", () => {
       strayEffects: 0,
       redeliveries: 3,
       badLines: 0,
+      unexpectedRefunds: 1, // b was refunded but never marked out of stock
     });
+  });
+
+  // An order in stock can still be refunded: a step that exhausts its
+  // attempts (workers killed mid-step, say) fails for good and compensates.
+  // Legitimate, but the run should say so instead of hiding it among the
+  // out-of-stock refunds.
+  it("counts refunds of orders that were not out of stock", () => {
+    const orders = [
+      { ...order("a"), outOfStock: true },
+      { ...order("b"), outOfStock: false },
+      order("c"), // placed before outOfStock was recorded: treated as in stock
+      { ...order("d"), outOfStock: true },
+    ];
+    const statuses = new Map<string, WorkflowSummary | undefined>([
+      ["w-a", done("compensated")],
+      ["w-b", done("compensated")],
+      ["w-c", done("compensated")],
+      ["w-d", done("running")],
+    ]);
+    const effects = [...eff("a", "charge", "refund"), ...eff("b", "charge", "refund"), ...eff("c", "charge", "refund")];
+    const r = tally(orders, statuses, { ...noEffects, effects });
+    expect(r).toMatchObject({ compensated: 3, unexpectedRefunds: 2, lost: 1 });
   });
 
   it("counts the same key applied twice as a duplicate", () => {

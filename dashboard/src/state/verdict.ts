@@ -23,6 +23,18 @@ export function effectsVerdict(r: VerifyReport): EffectsVerdict {
 }
 
 /**
+ * In-stock orders that were refunded: a step exhausted its attempts (in the
+ * demo, workers killed mid-step) and the workflow compensated. The engine
+ * doing its job, but an order was not delivered, so the page says so.
+ * (Review fix, stage 6.)
+ */
+export function unexpectedRefundsNote(r: VerifyReport): string | undefined {
+  const n = r.unexpectedRefunds ?? 0;
+  if (n === 0) return undefined;
+  return `${plural(n, "in-stock order", "in-stock orders")} refunded: a step ran out of attempts (undone, not lost)`;
+}
+
+/**
  * Orders whose start never reached the cluster: the shop gave up waiting
  * for an answer and no workflow exists under their key. Not lost (nothing
  * ran, and the customer was told), but never silently dropped either.
