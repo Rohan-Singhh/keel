@@ -1,25 +1,83 @@
 # Keel
 
-A durable job queue and workflow engine, written from scratch in Go, with a TypeScript SDK and a live control room.
+A durable job queue and workflow engine, written from scratch in Go, with its own Raft, a TypeScript SDK and a live control room.
 
-Keel writes every step of your work to its own log on disk before doing it, so a crash never loses a job and a workflow resumes from the exact step where it stopped.
+Apps hand Keel work ("charge this card, then reserve stock, then send the email"). Keel writes every step to its own log on disk before doing it, replicates the log to three nodes, hands the work to workers, retries failures, and resumes from the exact step where it stopped after a crash or a lost leader. It exists to learn how systems like Kafka (the log), SQS (the queue), Temporal (the workflows) and etcd (the replication) keep their promises, by building a small one and then trying to break it: 60,000 orders through five chaos runs that kill and cut nodes and kill workers, with no order lost and no side effect done twice. Delivery is at-least-once; with the idempotency key every job carries, a handler makes each effect happen once (at-least-once + idempotency = effectively-once).
 
-Keel is a learning project. It is not meant for production use. See [docs/LIMITS.md](docs/LIMITS.md).
+Keel is a learning project, not meant for production use. What it does not do: [docs/LIMITS.md](docs/LIMITS.md).
 
-## Status
+## The 90-second demo
 
-| Stage | What | State |
+Needs Go 1.27+ and Node 24.
+
+```sh
+npm install
+npm run demo            # builds everything; starts 3 nodes, the shop, its workers and the control room
+```
+
+Open http://127.0.0.1:5173 (the control room) and, beside it, http://127.0.0.1:3000 (the shop).
+
+1. **Three nodes.** The Nodes panel shows n1, n2, n3; one is marked Leader. The status line reads Healthy.
+2. **Start load** (2 a second). Orders appear, each a row of four bars: charge, reserve stock, email, book courier. Submitted and Completed climb.
+3. **Kill** the leader's card. It turns red; a follower asks for votes; within about a second another node is Leader, the term goes up, and the status line says how long the cluster had no leader. Orders keep completing.
+4. **Restart** the old leader. It rejoins as a follower and its applied index catches up.
+5. **Cut network** on a follower, then **Heal**. Same result; when healed it forces one extra election (no pre-vote).
+6. In the shop, tick "Simulate out of stock" and **Place order**: the charge is refunded (its bar turns to a red outline).
+7. **Stop load**, then **Verify**. The checker compares the shop's orders, the cluster's workflows and the workers' effects: Lost 0, Duplicated 0.
+
+Ctrl-C stops everything. `npm run demo -- -fresh` starts from empty data.
+
+## Measured
+
+One laptop (i5-11260H, NVMe SSD, Windows 11), fsync on, 2026-12-12; every process on the same machine and disk. Each number is a range over several runs, because this laptop swings 2 to 3 times between runs. Every command and every run: [docs/results/](docs/results/README.md).
+
+| What | Measured | PRD target |
 |---|---|---|
-| 1 | Write-ahead log and crash recovery | Done |
-| 2 | Queue: leases, retries, dead letter, idempotency keys; HTTP API; TypeScript SDK | Done |
-| 3 | Workflows: declared steps, durable timers, compensation; order demo app with a checker | Done |
-| 4 | Control room: one live page for one node | Done |
-| 5 | Three-node cluster with our own Raft; a lab to kill, cut and heal nodes; the SDK follows the leader | Done |
-| 6 | Chaos run, checker, benchmarks | Next |
+| Chaos runs: 5 runs, 60,000 orders, 44 leader kills, 9 majority losses, 52 node cuts, 170 worker kills | **lost 0, duplicated 0** in every run ([chaos.md](docs/results/chaos.md)) | 0 and 0 |
+| Leader killed until a new leader acknowledged a write | 468 to 815 ms, median 615 ms (20 runs) | under 2 s |
+| Submit over HTTP, one node, 8 clients (64 clients) | 8,600 to 12,100 jobs/s (23,000 to 40,900) | 5,000+ jobs/s |
+| Submit over HTTP, three nodes with Raft, 8 clients | 1,400 to 1,600 jobs/s | none set |
+| Order workflows end to end (shop, workers, 3 nodes), no faults | 162 to 224 orders/s | none set |
+| Replay of a 1,000,000-record log (136 MB) | 2.5 to 2.6 s | under 5 s |
 
-Full plan: [docs/PRD.md](docs/PRD.md). Reading guides: [stage 1, the log](docs/tour/01-log-and-recovery.md), [stage 2, the queue](docs/tour/02-queue.md), [stage 3, workflows](docs/tour/03-workflows.md), [stage 4, the control room](docs/tour/04-control-room.md), [stage 5, the cluster](docs/tour/05-cluster.md). What Keel does not do: [docs/LIMITS.md](docs/LIMITS.md).
+Three nodes are much slower than one: each write is synced on two nodes sharing one SSD, and append messages go to each follower one at a time (see [benchmarks.md](docs/results/benchmarks.md), "What is still slow"). The benchmarks also found a real cost: reading recent Raft entries back from disk opened a file per read; keeping them in memory made the cluster about ten times faster.
 
-Delivery is **at-least-once**. A job can run twice if a worker dies after doing the work but before acking it. Every delivery carries an idempotency key; a handler that uses it makes the effect happen once (at-least-once + idempotency = effectively-once).
+## How it fits together
+
+```
+ shop (Node) ── SDK ──► leader keeld ──► Raft: on two of three disks ──► applied on every node
+                           │
+ workers (Node) ◄── lease / ack ── queue + workflow state ──► control room (live event stream)
+```
+
+The full picture, and where each guarantee comes from: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The product plan: [docs/PRD.md](docs/PRD.md).
+
+## What it does not do (summary)
+
+No snapshots (restart replays the whole log), no membership changes, reads can be stale for up to an election timeout, no pre-vote, no authentication or TLS, nothing is ever deleted, workflows are declared step lists (no code, branches or signals). Every test kills processes on one machine: no power-loss test, no independent disks, no soak longer than minutes. A damaged log stops a node and is repaired by hand. The whole list, stage by stage, with what would fix each: [docs/LIMITS.md](docs/LIMITS.md).
+
+## Run the tests
+
+```sh
+cd engine && go vet ./... && go test ./... -count=1     # 216 Go tests: wal crash test, Raft simulation (400 schedules), real-process failover
+cd .. && npm install && npm test --workspaces --if-present   # SDK 37, order app 39, control room 62 (they build and start real keeld)
+npm run build -w dashboard
+```
+
+## Reading guide
+
+Each stage has a design note (what and why, decided before the code) and a tour (file map, reading order, interview questions, two exercises).
+
+| Stage | What | Design | Tour |
+|---|---|---|---|
+| 1 | Write-ahead log and crash recovery | [design](docs/design/01-log-and-recovery.md) | [tour](docs/tour/01-log-and-recovery.md) |
+| 2 | Queue: leases, retries, dead letter, idempotency keys; HTTP API; SDK | [design](docs/design/02-queue.md) | [tour](docs/tour/02-queue.md) |
+| 3 | Workflows: steps, durable timers, compensation; the order demo and its checker | [design](docs/design/03-workflows.md) | [tour](docs/tour/03-workflows.md) |
+| 4 | Control room | [design](docs/design/04-control-room.md) | [tour](docs/tour/04-control-room.md) |
+| 5 | Three nodes with our own Raft; the lab | [design](docs/design/05-cluster.md) | [tour](docs/tour/05-cluster.md) |
+| 6 | Proof: chaos run, checker, benchmarks | [design](docs/design/06-proof.md) | [tour](docs/tour/06-proof.md) |
+
+Decisions that cut across stages: [docs/design/00-cross-stage-decisions.md](docs/design/00-cross-stage-decisions.md).
 
 ## Run a node
 
@@ -27,7 +85,7 @@ Needs Go 1.27 or newer.
 
 ```sh
 cd engine
-go test ./...                                   # 198 tests, includes the crash test and the Raft simulation
+go test ./...                                   # 216 tests, includes the crash test and the Raft simulation
 go run ./cmd/keeld -data ../data/node1          # prints: keeld listening on http://127.0.0.1:7070
 ```
 
@@ -52,7 +110,7 @@ Needs Node 24. The SDK lives in `sdk-ts/` as an npm workspace (`@keel/sdk`); it 
 
 ```sh
 npm install
-npm test -w sdk-ts        # builds keeld with go build, runs it on free ports, 36 tests
+npm test -w sdk-ts        # builds keeld with go build, runs it on free ports, 37 tests
 ```
 
 ```ts
@@ -118,7 +176,7 @@ curl -X POST localhost:3000/load/verify -d '{"waitMs":30000}'
 # {"submitted":200,"completed":200,"compensated":0,"lost":0,"duplicated":0,...}
 ```
 
-Settings are environment variables: `KEEL_URLS` (comma separated, every node of a cluster) or `KEEL_URL` (default `http://127.0.0.1:7070`), `PORT` (3000), `DATA_DIR` (`data/order-flow` inside `examples/order-flow` when started with `npm run`; holds `orders.jsonl` and `effects.jsonl`), and for the workers `WORK_MS` (200), `CONCURRENCY` (8), `LEASE_MS` (5000). `npm test -w @keel/order-flow` runs 25 tests, including an end-to-end run that kills and restarts the worker process mid-load and requires lost 0, duplicated 0.
+Settings are environment variables: `KEEL_URLS` (comma separated, every node of a cluster) or `KEEL_URL` (default `http://127.0.0.1:7070`), `PORT` (3000), `DATA_DIR` (`data/order-flow` inside `examples/order-flow` when started with `npm run`; holds `orders.jsonl` and `effects.jsonl`), and for the workers `WORK_MS` (200), `CONCURRENCY` (8), `LEASE_MS` (5000). `npm test -w @keel/order-flow` runs 39 tests, including an end-to-end run that kills and restarts the worker process mid-load and requires lost 0, duplicated 0.
 
 ## Run the control room
 
@@ -149,7 +207,7 @@ What you see at http://127.0.0.1:5173, top to bottom:
 
 A demo run: pick 2 a second and press Start load to watch single orders walk through their steps; switch to 50 to load the node; place an order with "Simulate out of stock" in the shop to watch a refund (the order's charge bar turns to a red outline); press Stop load, then Verify, and Lost and Duplicated read 0. The shop page at port 3000 uses the same design.
 
-`npm test -w @keel/dashboard` runs 59 tests: the SSE parser, the HTTP and lab clients, the reducer, the feed wording, the cluster and lab status, the leader story, and a smoke test against a real keeld. How the page works: [docs/design/04-control-room.md](docs/design/04-control-room.md) and [the tour](docs/tour/04-control-room.md).
+`npm test -w @keel/dashboard` runs 62 tests: the SSE parser, the HTTP and lab clients, the reducer, the feed wording, the cluster and lab status, the leader story, and a smoke test against a real keeld. How the page works: [docs/design/04-control-room.md](docs/design/04-control-room.md) and [the tour](docs/tour/04-control-room.md).
 
 ## Run the three-node lab
 
@@ -171,27 +229,4 @@ bin/keellab failover -runs 10    # after one npm run demo has built bin/; kills 
                                  # the time until a new leader acknowledges a write (stop the demo first: same ports)
 ```
 
-| Measured (one Windows laptop, fsync on, keeld defaults) | 30 runs |
-|---|---|
-| Leader killed until a new leader acknowledged a write | 0.48 to 1.14 s, median about 0.65 s |
-
-Most of it is the election timeout (500 to 1000 ms). How it works: [docs/design/05-cluster.md](docs/design/05-cluster.md) and [the tour](docs/tour/05-cluster.md).
-
-## Measured so far (stage 1: the log)
-
-Reproduce with `cd engine && go run ./cmd/keelctl bench ../data/bench -n 200000 -writers 64` (add `-nosync` for the unsynced row). These numbers were taken at the end of stage 1. Stages 2 and 3 changed `State.Apply` and stage 2 added a subscriber hand-off to every commit; the table has not been re-measured since.
-
-Laptop: Intel Core i5-11260H, NVMe SSD, Windows 11, Go 1.27.4. Measured 2026-12-11 with `keelctl bench`. Every job is synced to disk before it is acknowledged unless marked otherwise.
-
-Results on this laptop swing 2–3× between runs minutes apart (the same build measured 3,750 and 1,031 jobs/s with one writer), so ranges are shown. Treat them as rough.
-
-| Writers | Jobs | Jobs per second (low – high seen) |
-|---|---|---|
-| 1 | 20,000 | 1,000 – 3,750 |
-| 8 | 20,000 | 3,600 – 15,500 |
-| 64 | 200,000 | 17,600 – 97,000 |
-| 64, no sync (not durable) | 200,000 | 37,000 – 71,000 |
-
-One writer is limited by one disk sync per job. Many writers share each sync (group commit), so throughput grows with them. When the disk was fast, the no-sync run was oddly *slower* than the synced one; when the disk was slow it was faster, as expected. Not yet profiled; see the reading guide.
-
-Crash test: 10 rounds of killing the process at a random moment while 8 goroutines commit jobs. Runs so far acknowledged between 9,000 and 31,000 jobs each, with 0 lost in every run.
+Measured on one laptop over 20 runs (2026-12-12): 468 to 815 ms, median 615 ms ([benchmarks.md](docs/results/benchmarks.md)). Most of it is the election timeout (500 to 1000 ms). How it works: [docs/design/05-cluster.md](docs/design/05-cluster.md) and [the tour](docs/tour/05-cluster.md).

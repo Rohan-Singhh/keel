@@ -1,8 +1,8 @@
 # Architecture
 
-This page grows one stage at a time. It shows what exists today.
+This page shows what exists after all six stages. Measured numbers: [docs/results/](results/README.md). What is not done: [LIMITS.md](LIMITS.md).
 
-## Today (stage 5): three nodes with Raft, a queue, workflows, an HTTP API, a TypeScript SDK, the order demo, the control room and the lab
+## Three nodes with Raft, a queue, workflows, an HTTP API, a TypeScript SDK, the order demo, the control room and the lab
 
 ```
    keellab (one process, port 5173)
@@ -72,7 +72,18 @@ Dependencies point down only (`workflow` uses `queue` for shared validation and 
 | A cut-off leader stops acting as leader | check quorum: no majority heard for an election timeout, step down (`raft.(*Node).tickLeader`) |
 | A write with an unknown outcome is not reported as failed | `ErrLeadershipLost` and `ErrTimeout` become `500 commit_failed`; the SDK repeats only safe requests, submits only with a key (`sdk-ts/src/client.ts`) |
 | Clients find the leader | `421 not_leader` with its URL, `503 no_leader` during elections; the SDK follows and backs off |
+| An order the shop accepted is never forgotten, even if the cluster's answer is | the shop writes the order's intent before the first start attempt and retries for 15 s; an order still unconfirmed is looked up by its idempotency key (`GET /v1/workflows?name=&idempotency_key=`) by the checker (`examples/order-flow/src/shop.ts`, `orders.ts`, `verify.ts`) |
+| The claims hold under faults, on real processes | `keellab chaos`: 10,000+ orders while leaders and followers are killed and cut, the majority is lost and workers are killed; the checker reports lost 0, duplicated 0 in every recorded run ([docs/results/chaos.md](results/chaos.md)) |
 
-## Coming next
+## The proof tools (stage 6)
 
-- Stage 6: a chaos run that kills and cuts nodes under load while the checker counts lost and duplicated orders, and benchmarks on one node and on three.
+```
+ keellab chaos   3 × keeld (7170-7172) + order app (3170) + 2 worker processes
+                 seed → fault plan → kill / cut / restart / heal while orders are placed
+                 settle → POST /load/verify → report (+ one JSON line)
+ keellab bench   1 keeld (no -peers) or 3 (Raft) on 7270+; N HTTP clients submit; jobs/s, p50, p99
+ keellab failover  kill the leader, time until a new leader acknowledges a write
+ keelctl recover   time store.Open on a data directory: records replayed, MB, seconds
+```
+
+Design: [docs/design/06-proof.md](design/06-proof.md). Reading guide: [docs/tour/06-proof.md](tour/06-proof.md).

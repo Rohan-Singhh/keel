@@ -13,7 +13,7 @@ Keel is a learning project. These limits are known and deliberate. Each says wha
 - **One process per data directory, not enforced.** Two processes opening the same directory will corrupt it. *Fix:* a lock file.
 - **A failed sync stops the log for good.** By design (see `internal/wal/doc.go`): the process must restart and recover.
 - **An append that returns an error may still be in the log.** A caller that got an error must treat the job as "unknown", never as "absent". The API says so (`commit_failed`), and resubmitting with the same idempotency key is safe.
-- **Benchmarks are from one laptop.** Numbers in the README are from one machine with an NVMe SSD; a slower disk changes them a lot.
+- **Benchmarks are from one laptop.** Every number in the README and [docs/results/](results/README.md) is from one machine with an NVMe SSD, run several times and reported as a range; a slower disk changes them a lot.
 - **No race detector run yet.** `go test -race` needs a C compiler on Windows, which the dev machine lacks.
 
 ## Stage 2: queue, API, SDK
@@ -30,7 +30,6 @@ Keel is a learning project. These limits are known and deliberate. Each says wha
 - **The SDK does not retry a keyless submit or a lease after an unknown outcome** (stage 5 added retries for everything else). The caller gets the error and must decide.
 - **Nack messages are cut to 4 KiB.**
 - **No authentication or TLS.** Anyone who can reach the port can submit, ack or requeue. `keeld` listens on `127.0.0.1` by default for that reason.
-- **No HTTP throughput numbers yet.** Stage 6 measures them.
 
 ## Stage 3: workflows and the order demo
 
@@ -45,8 +44,7 @@ Keel is a learning project. These limits are known and deliberate. Each says wha
 - **Workflows and their history are never deleted**, like jobs. History grows by a few entries per attempt.
 - **No workflow list endpoint.** `GET /v1/workflows/{id}` only; the order app keeps its own list of order ids.
 - **The effects file is a demo, not a ledger.** Its check-and-append is atomic within one worker process, not across processes: two processes applying the same key at the same instant could both append (the checker would count it). The e2e test runs one worker process at a time.
-- **The checker is a first version.** `POST /load/verify` checks the orders this app submitted against workflow status and the effects file. It does not yet cover node kills during load; that is stage 6's chaos run.
-- **No workflow throughput numbers yet.** Stage 6 measures them.
+- **The checker counts effects per order; it does not check reads.** `POST /load/verify` compares the orders log, the workflows on the cluster and the effects file. It says nothing about whether a read returned stale data (stage 5 limit) or about the order in which things happened. *Fix:* a history checker (tour 6, exercise 2).
 
 ## Stage 4: the control room
 
@@ -57,7 +55,7 @@ Keel is a learning project. These limits are known and deliberate. Each says wha
 - **Under heavy load the feed is a sample, not a log.** It keeps 40 rows, and a tab that falls 256 changes behind gets `resync` and skips ahead (the rows and counters are re-read and stay right).
 - **Kill, Restart and Cut network work only in the lab** (`npm run demo`); against one keeld they are disabled.
 - **Light theme only.** No dark theme yet.
-- **Checked by hand, not by browser tests.** Reducer, parser, clients and a smoke test against a real keeld are automated; the rendered page was checked in a browser at desktop and phone width. *Fix:* a Playwright run in stage 6.
+- **Checked by hand, not by browser tests.** Reducer, parser, clients and a smoke test against a real keeld are automated; the rendered pages (control room and shop) were checked in a browser at desktop and 375 px width. *Fix:* a Playwright run.
 - **`npm run demo:one` notices a killed parent within a second**, not at once (Windows sends no signal when a parent process is killed outright). Ctrl-C in a terminal stops everything at once.
 - **No authentication**, like the rest of Keel. Anyone who can open the page can start load.
 
@@ -68,10 +66,21 @@ Keel is a learning project. These limits are known and deliberate. Each says wha
 - **Reads can be stale for a moment** (§8, no read index or leader lease). The leader answers reads from its applied state without checking it is still leader. A deposed leader that does not know it yet (at most about one election timeout, thanks to check quorum) can serve a stale read. Writes are not affected: it cannot commit.
 - **No pre-vote.** A node cut off from the others keeps starting elections and raising its term; when it comes back, its term makes the leader step down, and the cluster holds one extra election (visible in the lab as "stepped down, then won").
 - **A write whose leader dies has an unknown outcome.** The client gets a network error or `commit_failed`. It is applied once only if the client retries with the same idempotency key; a keyless submit retried by hand can create two jobs.
-- **Failover numbers are from one laptop.** 30 runs of `keellab failover` on Windows with fsync on: a new leader acknowledged a write 0.48 to 1.14 s after the old one was killed, median about 0.65 s. Another machine, or a slower disk, gives other numbers.
+- **Failover numbers are from one laptop.** `keellab failover` on Windows with fsync on: a new leader acknowledged a write 0.48 to 1.14 s after the old one was killed over 30 runs in stage 5 (median about 0.65 s), and 0.47 to 0.82 s over 20 runs in stage 6 (median 0.62 s). Another machine, or a slower disk, gives other numbers.
 - **Killing a process is not losing a machine.** Every test kills processes on one computer; nothing cuts power or loses a disk, and all three nodes share one disk, so they are not independent failures.
 - **No race detector run.** `go test -race` needs cgo, which the dev machine lacks. The Raft node is single-threaded and covered by deterministic simulation (400 random schedules); the host's lock discipline is written in `internal/raft/doc.go` and checked by review, not by a tool.
 - **Messages between nodes are JSON over HTTP, one entry batch at a time**, with no flow control beyond a 64-message queue per peer (a full queue drops, and Raft resends). Fine for three nodes on one machine; not tuned.
 - **The lab is local only.** keellab runs all three nodes on 127.0.0.1. There is no authentication on `/lab/*` or `/raft/*`: anyone who can reach a node can cut it off or send it Raft messages. `/lab/*` exists only with `keeld -lab`.
 - **The control room's counters pause while there is no leader.** Stats and the event stream go through keellab to the leader; during an election they get `503 no_leader` and retry (the browser console logs each 503). The node cards keep updating, from keellab's own polling.
 - **`/v1/cluster` is one node's view.** A cut-off node shows both others as unreachable. keellab's `/lab/cluster` combines all three views with the process state, so the cards are closer to the truth.
+
+## Stage 6: proof
+
+- **A clean chaos run is evidence, not proof.** Each run is one sample of interleavings on one machine. Raft's safety rests on the simulation (400 random schedules checked every step) and on the paper; the chaos run checks the whole stack end to end under the faults it knows.
+- **The chaos run knows five faults.** Process kills (leader, follower, both at once, a worker) and full network cuts of one node. It does not delay, reorder or duplicate messages, slow the disk, skew clocks, fill the disk, or cut power. *Fix:* add them as fault kinds (tour 6, exercise 1 starts with the slow disk).
+- **A seed fixes the fault plan, not the run.** Which node leads when a fault fires, and how elections race, depend on timing. A failing seed may not fail again; the evidence is its `chaos.log` and JSON line.
+- **Runs are minutes long.** About four minutes and 10,000 orders each. No soak of hours or days, so slow leaks (memory grows with every job, stage 2) are not exercised.
+- **Three nodes top out near 1,500 writes/s on this laptop, whatever the number of clients.** Each proposal batch becomes one append message per follower, and messages to a follower go one HTTP POST at a time; a follower queue that fills (64 messages) drops and the leader resends on the next heartbeat. More clients add latency, not throughput. *Fix:* merge queued appends into one message, or keep a window of appends in flight as etcd does.
+- **All three nodes share one disk and one CPU.** Benchmarks on three nodes measure two syncs on the same SSD per write, not a network round trip between machines.
+- **An order whose placement timed out stays "Waiting for the cluster" on the shop page.** The shop gives up after 15 s and does not look the order up again; the checker does (by idempotency key), the page does not. *Fix:* the order list could look up unconfirmed orders by key, as the checker does.
+- **The effects file is still one process's ledger.** The chaos run kills and starts worker processes, but at most two run at once and each checks-then-appends under its own lock; two processes applying the same key at the same instant could both append. The checker would count it as duplicated, and no run has seen it.
