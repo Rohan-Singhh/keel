@@ -196,7 +196,7 @@ func serveLab(ctx context.Context, f labFlags, extra func(*Supervisor, []string)
 	}
 	fmt.Fprintf(out, "Nodes:        %s, %s, %s\n", urls[0], urls[1], urls[2])
 	if f.public {
-		fmt.Fprintf(out, "Public mode:  /v1 read-only, buttons rate limited, broken nodes mended after %s, load runs capped\n", healAfter)
+		fmt.Fprintf(out, "Public mode:  /v1 read-only, buttons rate limited, broken nodes mended after %.0f s, load runs capped\n", healAfter.Seconds())
 	}
 	fmt.Fprint(out, "Press Ctrl-C to stop everything.\n\n")
 

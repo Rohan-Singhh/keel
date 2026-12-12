@@ -194,9 +194,9 @@ func runHealer(ctx context.Context, sup *Supervisor, h *healer, every time.Durat
 				what = "cut off"
 			}
 			if len(errs) > 0 {
-				fmt.Fprintf(out, "public mode: %s was %s for %s; mending it failed: %s\n", n.ID, what, h.after, strings.Join(errs, "; "))
+				fmt.Fprintf(out, "public mode: %s was %s for %.0f s; mending it failed: %s\n", n.ID, what, h.after.Seconds(), strings.Join(errs, "; "))
 			} else {
-				fmt.Fprintf(out, "public mode: %s was %s for %s; mended it\n", n.ID, what, h.after)
+				fmt.Fprintf(out, "public mode: %s was %s for %.0f s; mended it\n", n.ID, what, h.after.Seconds())
 			}
 		}
 	}
