@@ -9,14 +9,13 @@ const list = document.getElementById("order-list");
 const empty = document.getElementById("empty");
 const ordersError = document.getElementById("orders-error");
 
-// Paths are relative so the page also works under keellab's /shop/ proxy
-// (the public demo exposes only keellab's port). There the control room is
-// the same origin's root.
-if (location.pathname.startsWith("/shop/")) document.getElementById("control-room").href = "/";
-
 // The control room runs on port 5173 of the same machine (npm run demo and
-// npm run demo:one both put it there).
-document.getElementById("control-room").href = `${location.protocol}//${location.hostname}:5173/`;
+// npm run demo:one both put it there). Under keellab's /shop/ proxy (the
+// public demo exposes only keellab's port) it is this origin's root; this
+// page's paths are relative so it works there too.
+document.getElementById("control-room").href = location.pathname.startsWith("/shop/")
+  ? "/"
+  : `${location.protocol}//${location.hostname}:5173/`;
 
 // The app answers a placement only once the cluster has (it retries for up
 // to 15 s while a leader is elected). After this long without an answer,
