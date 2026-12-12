@@ -2,7 +2,7 @@
 
 A durable job queue and workflow engine, written from scratch in Go, with its own Raft, a TypeScript SDK and a live control room.
 
-https://github.com/user-attachments/assets/16954e45-d245-4484-94f1-8a4390b03cab
+https://github.com/user-attachments/assets/f942f9cb-0716-4bdf-9bd8-19f3934f50bc
 
 A two-minute walkthrough: one order through the shop, the leader killed under load, then Verify counts what was lost (nothing) and what ran twice (nothing).
 
