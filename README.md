@@ -60,7 +60,7 @@ No snapshots (restart replays the whole log), no membership changes, reads can b
 
 ```sh
 cd engine && go vet ./... && go test ./... -count=1     # 221 Go tests: wal crash test, Raft simulation (400 schedules), real-process failover
-cd .. && npm install && npm test --workspaces --if-present   # SDK 37, order app 40, control room 64 (they build and start real keeld)
+cd .. && npm install && npm test --workspaces --if-present   # SDK 37, order app 40, control room 71 (they build and start real keeld)
 npm run build -w dashboard
 ```
 
@@ -196,18 +196,19 @@ npm run demo:one        # needs Go and Node 24; Ctrl-C stops all four programs
 
 Ports move with `KEEL_PORT`, `SHOP_PORT` and `DASHBOARD_PORT`. To run the page on its own against a node you started yourself: `npm run dev -w @keel/dashboard`, with `KEEL_URL` and `SHOP_URL` if they are not on the default ports.
 
-What you see at http://127.0.0.1:5173, top to bottom:
+What you see at http://127.0.0.1:5173, top to bottom. The top of the page is a navy band (the cluster and its controls); below it, on a light ground, the orders and the log:
 
-- **A status line**: a blue dot and "Healthy", with "One node; n1 is the leader of term 0." If keeld is down it turns red and reads "Node unreachable". A small pill at the top right says whether the live event stream is up ("Live", "Catching up", "Reconnecting").
-- **Load controls**: an orders-per-second picker (2, 10 or 50), the amber **Start load** button, **Stop load** and **Verify**, and a line saying what the load generator is doing ("Placing 2 orders a second. 132 orders so far.").
-- **Four counters**: Submitted and Completed, live from the node; Lost and Duplicated, which show a dash until you press Verify and then the checker's answer, with the time it ran and how many orders it checked.
-- **Orders**: the ten newest, each a row of four bars (charge, reserve, email, courier) with the step's state under each. A running step is amber, a done step blue, a failed one red, an undone one a hollow red outline. A retry shows as "try 2". Click an order and its full history opens beside the list: every attempt, which worker ran it, every failure and undo, with times.
-- **Node**: the node's id and Leader badge, its term, commit index and applied index, which climb as you watch. Kill, Restart and Cut network are disabled here, with "Start the 3-node lab to use these: npm run demo."
-- **Events**: every change the node applies, newest first, in words ("charge done, o-mxjh…", "reserve failed (out of stock), will retry"), each with its time and log index.
+- **A top bar** with links to the cluster page and the shop, what is running ("Single node", or "3-node lab on this machine") and a pill saying whether the live event stream is up ("Live", "Catching up", "Reconnecting").
+- **The status**, in one big word with a coloured dot: "Healthy" (green dot), with "One node; n1 is the leader of term 0." If keeld is down the dot turns red and it reads "Node unreachable".
+- **Load controls** beside it: an orders-per-second picker (2, 10 or 50), the amber **Start load** button (it reads **Stop load** while load runs), **Verify**, and a line saying what the load generator is doing ("Placing 2 orders a second. 132 orders so far.").
+- **The node card**, on the band: the node's id and address, its Leader badge, its term, committed and applied index, which climb as you watch, and a bar for how far its log has come. Kill, Restart and Cut network are disabled here, with "Start the 3-node lab to use these: npm run demo."
+- **The totals**, one strip of four: Submitted and Completed, live from the node; Lost and Duplicated, which show a dash until you press Verify and then the checker's answer, with the time it ran and how many orders it checked.
+- **Orders**: the ten newest, each with its start time, a status chip and a row of four bars (charge, reserve, email, courier) with the step's state under each. A running step is amber, a done step navy, a failed one red, an undone one grey. A retry shows as "try 2". Click an order and its full history opens beside the list: every attempt, which worker ran it, every failure and undo, with times.
+- **Log**: every change the node commits, newest first, in words ("charge done, o-mxjh…", "reserve failed (out of stock), will retry"), each with a coloured dot (amber started, navy done, red failed), its time and log index.
 
-A demo run: pick 2 a second and press Start load to watch single orders walk through their steps; switch to 50 to load the node; place an order with "Simulate out of stock" in the shop to watch a refund (the order's charge bar turns to a red outline); press Stop load, then Verify, and Lost and Duplicated read 0. The shop page at port 3000 uses the same design.
+A demo run: pick 2 a second and press Start load to watch single orders walk through their steps; switch to 50 to load the node; place an order with "Simulate out of stock" in the shop to watch a refund (the order's charge bar turns grey: undone); press Stop load, then Verify, and Lost and Duplicated read 0. The shop page at port 3000 uses the same design.
 
-`npm test -w @keel/dashboard` runs 64 tests: the SSE parser, the HTTP and lab clients, the reducer, the feed wording, the cluster and lab status, the leader story, and a smoke test against a real keeld. How the page works: [docs/design/04-control-room.md](docs/design/04-control-room.md) and [the tour](docs/tour/04-control-room.md).
+`npm test -w @keel/dashboard` runs 71 tests: the SSE parser, the HTTP and lab clients, the reducer, the feed wording, the cluster and lab status, the leader story, the links between the pages, and a smoke test against a real keeld. How the page works: [docs/design/04-control-room.md](docs/design/04-control-room.md) and [the tour](docs/tour/04-control-room.md).
 
 ## Run the three-node lab
 
@@ -218,9 +219,9 @@ npm run demo            # needs Go and Node 24; Ctrl-C stops everything
 
 `npm run demo` builds `keellab` and runs `keellab demo`: it builds keeld, the SDK, the order app and the control room, starts three keeld nodes (n1, n2, n3 on ports 7070 to 7072, data in `data/lab/`), waits for a leader, starts the order app and workers with all three URLs, and serves the control room at http://127.0.0.1:5173. `keellab demo -fresh` starts from empty data. Every child process exits when keellab does, even if keellab is killed outright.
 
-The page is the stage 4 control room in lab mode. The **Nodes** panel shows three cards with each node's role (Leader, Follower, Candidate, Down, Cut off, Unreachable, Starting), term, committed and applied index, and four working buttons: **Kill** (a hard process kill), **Restart** (same data), **Cut network** (drops all traffic to and from the node) and **Heal**. The status line reads Healthy, Electing, No majority or Lab unreachable, and tells the last change of leader in one sentence with the measured time, for example "n2 went down. n1 won term 2 after 0.7 s without a leader." An amber rail slides from the old leader's card to the new one.
+The page is the stage 4 control room in lab mode. The navy band shows three node cards side by side, each with the node's role (Leader, Follower, Candidate, Down, Cut off, Not answering, Starting), term, committed and applied index, and its working buttons: **Kill** (a hard process kill) or **Restart** (same data), and **Cut network** (drops all traffic to and from the node) or **Heal**. The leader's card has an amber edge and top line; on a failover the new leader's card takes it with a short glow. The status word reads Healthy, Electing, No majority or Lab unreachable, and a line under it tells the last change of leader with the measured time, for example "n2 went down. n1 won term 2 after 0.7 s without a leader."
 
-A demo run: Start load at 2 a second, then Kill the leader. Its card turns red, a follower asks for votes, a new leader is serving within about a second, and the orders keep moving (the workers follow the new leader). Restart the old leader and watch it catch up. Kill a second node: "No majority", and writes are refused until a node comes back. Cut a node's network instead of killing it: it keeps raising its term while alone, and when healed it makes the leader step down once (Keel has no pre-vote). Press Verify at the end: lost 0, duplicated 0.
+A demo run: Start load at 2 a second, then Kill the leader. Its card goes dark with a red Down badge, a follower asks for votes, a new leader is serving within about a second, and the orders keep moving (the workers follow the new leader). Restart the old leader and watch it catch up. Kill a second node: "No majority", and writes are refused until a node comes back. Cut a node's network instead of killing it: it keeps raising its term while alone, and when healed it makes the leader step down once (Keel has no pre-vote). Press Verify at the end: lost 0, duplicated 0.
 
 Measure failover yourself:
 

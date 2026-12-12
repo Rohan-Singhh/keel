@@ -28,34 +28,39 @@ The owner, sharing a screen in an interview, and the person watching. They need,
 
 ## Screen
 
+The page as redesigned after stage 6 (the layout below; the data, states and behaviour are unchanged from stage 4 and 5):
+
 ```
- [mark] Keel | Control room                             (•) Live
- ----------------------------------------------------------------------
- • Healthy                                 Orders per second [2|10|50]
- One node; n1 is the leader of term 0.     [Start load] [Stop load] [Verify]
-                                           Placing 2 orders a second. 132 so far.
+ [mark] Keel | Control room   [Cluster] Shop     3-node lab on this machine  (•) Live
+ =====================================================================================  navy band
+ (•) Healthy                                         Orders per second
+ 3 of 3 nodes up. n2 leads term 67.                  [2|10|50] [Start load] [Verify]
+ n2 went down. n1 won term 68 after 0.7 s ...        Placing 10 orders a second. ...
 
- Submitted     Completed      Lost              Duplicated
- 1,204         1,180          0                 0
- live          +2 refunded    checked 14:02:11  checked 14:02:11
+ +- n1  127.0.0.1:7070  Leader -+ +- n2 ...  Follower -+ +- n3 ...  Follower -+
+ | Serving clients for term 68. | | Following n1.      | | Following n1.      |
+ | Term  Committed  Applied     | | ...                | | ...                |
+ | [=========== log ==========] | | [====== log =====] | | [====== log =====] |
+ | [Kill] [Cut network]         | | [Kill] [Cut net..] | | [Kill] [Cut net..] |
+ +------------------------------+ +--------------------+ +--------------------+
+ =====================================================================================  light ground
+ Submitted 1,204 | Completed 1,180 | Lost 0 | Duplicated 0        (one totals strip)
+   live          |   live, plus 2   | checked 14:02:11 ...
 
- Orders (newest first)                      | Node n1                 Leader
- o-lx3k  running                            | term 0, commit 5,231, applied 5,231
- [charge][reserve][email ][courier]         | [Kill] [Restart] [Cut network]  (disabled)
-  done    try 2    .       .                | Needs the 3-node lab (stage 5).
- o-lx3j  completed                          |
- [██████][███████][██████][███████]         | Events (newest first)
-                                            | 14:02:13  #5231  email done, o-lx3j
- Order o-lx3j (history, after a click)      | 14:02:13  #5230  reserve failed, try 2: ...
- ...                                        | ...
+ Orders (newest first)                         | Order o-lx3j (after a click)
+ o-lx3k  14:02:13                    running   | history ...
+ [charge][reserve][email ][courier]            |
+  done    try 2    waiting waiting             | Log (every committed change)
+ o-lx3j  14:02:12                  completed   | • email done, o-lx3j     14:02:13 #5231
+ [██████][███████][██████][███████]            | • reserve started, ...   14:02:13 #5230
 ```
 
-- **Visual direction: a chart room.** Cool paper (`#f3f5f6`), white panels with a 1px rule and the faintest shadow, navy ink, and one sharp accent, signal-flag amber, which only ever means "in motion": a running step, the leader badge, the button that starts work. Deep blue means done; red means failed, refunded, lost or down. Nothing else has colour. One type family (the platform's UI face, Segoe UI Variable on Windows, SF on macOS) with tabular numbers everywhere, a small scale for UI (12, 13, 15, 18 px) and one big step for the status (40 px, 28 on phones). Spacing is a 4 px grid. The shop page uses the same tokens, top bar, panel and track, so the two pages read as one product.
-- **Light only.** A dark theme would need every state checked twice; one theme done fully is better than two half done.
-- **Mobile first.** Below 48rem everything is one column: status, rate and buttons, counters two by two, node, orders, order detail, events. From 48rem the counters go four across; from 64rem the status and controls share a row and the board splits: orders on the wide left, the node card and events on the right, and an opened order at the top of the right column beside the row that was clicked.
-- **Designed states.** Before the first answer the status reads "Checking". With keeld down: "Node unreachable" in red, the node panel says it will come back when keeld answers, the orders panel shows an empty track and "Waiting for the event stream", the feed says "Not connected", and the load buttons are disabled with a line saying the order app is not answering. When the node answers but the stream dropped, a banner says the page is reconnecting and will re-read state. Before any order, the orders panel draws an empty four-step track and says how to start. Disabled lab buttons are dashed, with a lock icon and "Needs the 3-node lab (stage 5)".
-- **Motion only where it explains something**: a step bar's colour changes over 240 ms (a job moving on); a counter that changes plays a 240 ms tick; the role badge scales in when a role changes (stage 5's failover); the newest event row fades from amber to white. All of it is off under `prefers-reduced-motion`.
-- **Accessibility**: AA contrast for every text colour (measured, listed in `tokens.css`); real headings, lists and a `dl` for the counters; each step has its name and state as text, not only colour; the rate picker is real radio buttons; focus is a 2px outline that no component shadow can hide; the stream status is a polite live region (the event feed is not, it would flood a screen reader); disabled lab buttons point to their hint with `aria-describedby`; opening an order moves focus to its panel.
+- **Visual direction: a ship's bridge over a chart table.** The top of the page is a deep navy band (`#0e2433`, the top bar `#0b1d29` above it): the cluster's status as one big word with a coloured dot, the status line and the leader story, the load controls, and the node cards side by side, lit like instruments. Below it the light ground (`#f4f6f8`) holds the totals strip, the orders and the log on white panels with a 1px rule. Colour has four jobs and only these: amber `#f2b705` is in motion (a running or started step, the leader's card and badge, the button that starts work); navy `#1d4f6e` is done; red `#b3261e` (a lighter `#ff6b5e` on the band) is failed or lost; green `#3ccf91` is only the healthy dot and the Live pill. Refunded is grey: undone, not failed. Type: Space Grotesk (500/600/700) for headings, the status word and the big numbers, Inter (400/500/600) for text, both from Google Fonts with system fallbacks, tabular numbers everywhere. Spacing is a 4 px grid. The shop page uses the same tokens, order row and track, so the two pages read as one product.
+- **One theme.** A navy band over a light ground, not a light and a dark theme: one theme done fully is better than two half done.
+- **Mobile first.** Below 40rem the rate picker takes a row and the two load buttons share the next; below 60rem the node cards stack. Everything else is one column: status, controls, nodes, totals two by two, orders, order detail, log. From 48rem the totals go four across and the top bar sticks; from 60rem the node cards sit three across (a single node keeps a card's width); from 64rem the status and controls share a row and the board splits: orders on the wide left, an opened order and the log on the right. Every touch target is at least 44 px on a phone; with a mouse the card buttons are 36 px.
+- **Designed states.** Before the first answer the status reads "Checking". With keeld down: "Node unreachable" with a red dot, the band says the card will come back when keeld answers, the orders panel shows an empty track and "Waiting for the event stream", the log says "Not connected", and the load buttons are disabled with a line saying the order app is not answering. When the node answers but the stream dropped, a banner says the page is reconnecting and will re-read state. Before any order, the orders panel draws an empty four-step track and says how to start. Node badges: Leader (amber), Follower, Candidate (pulsing amber dot), Down (red), Cut off (the card's edge turns dashed), Not answering, Starting. Without the lab the fault buttons are dashed and disabled, with a lock icon and "Start the 3-node lab to use these: npm run demo."
+- **Motion only where it explains something**: on a failover the new leader's card takes the amber edge with a glow that settles (700 ms) and its badge scales in; a counter that changes plays a 240 ms tick; the status dot pulses while electing; a candidate's badge dot pulses while it asks for votes; the newest log row fades from grey to white. Step bars change colour at once: a fade from amber to navy would pass through olive, and under load many bars would always be mid-fade. All of it is off under `prefers-reduced-motion`.
+- **Accessibility**: AA contrast for every text colour on both grounds (measured, listed in `tokens.css`; the lowest is the band's muted text on the leader card, 5.6:1); real headings (the status word is the `h1`, each node an `h3`), lists and a `dl` for the totals; each step has its name and state as text, not only colour; the rate picker is real radio buttons; focus is a 2px amber outline (a darker amber on the light ground, 4.5:1) that no component shadow can hide; the stream status is a polite live region (the log is not, it would flood a screen reader); disabled lab buttons point to their hint with `aria-describedby`; opening an order moves focus to its panel.
 
 ## Data sources
 

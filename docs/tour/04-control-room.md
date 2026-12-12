@@ -34,7 +34,7 @@ The page never talks to keeld or the order app directly, so there is no CORS. In
 | `src/state/useLoadControls.ts` | Start, Stop, Verify, the rate picker (2, 10, 50 a second) and the last checker report. |
 | `src/api/http.ts` | `keelApi` and `shopApi`. A non-JSON answer (a proxy's 502 page) becomes `HttpError` with a readable message. |
 | `src/api/lab.ts` | The one door for Kill, Restart and Cut network. Today a stub with `available: false`; stage 5 replaces it, and no component changes. |
-| `src/components/*.tsx` | One small component per box. `Track.tsx` is the four-segment step track; `Panel.tsx` is the one container. |
+| `src/components/*.tsx` | One small component per box. The navy band at the top holds `StatusLine`, `LoadControls` and the node cards (`LabNodeCards` with the lab, `NodeCards` without); the light ground below holds `Counters` (the totals strip), `WorkflowList`, `WorkflowDetail` and `EventFeed` (the panel titled Log). `Track.tsx` is the four-segment step track; `Panel.tsx` is the container on the light ground. |
 | `src/styles/tokens.css` | Every colour, size, space and duration, with measured contrast ratios. The shop page copies these values. |
 | `scripts/demo-one.mjs` | Builds and starts keeld, the order app, the workers and Vite; stops them all together. |
 
@@ -59,7 +59,7 @@ A worker acks the `charge` step of order `o-42`.
 6. **Dispatch.** `useEventStream` parses the JSON and dispatches `{type: "frame", frame}`.
 7. **Reduce.** `applyFrame`: `5231 > applied`, so it applies. The workflow view replaces `o-42`'s row: step 0 `done`, step 1 `running`. The acked job's attempt goes to `noteAttempt`. `describe` writes "charge done, o-42" at the top of the feed. `applied = 5231`.
 8. **Render.** React re-renders. Only rows whose objects changed re-render (`OrderRow` is memoized). In `o-42`'s row, the first segment's `data-status` changes from `running` to `done`.
-9. **Pixel.** CSS changes that bar from amber to blue over 240 ms (`.step-bar` transition): that motion is the job moving on. The new feed row arrives with a short amber fade. Under `prefers-reduced-motion` both changes happen at once.
+9. **Pixel.** CSS turns that bar from amber to navy at once (no colour transition: amber fading into navy passes through olive): that change is the job moving on. The new log row arrives with a short grey fade, which `prefers-reduced-motion` turns off.
 
 Two ways it could go wrong, and what happens:
 

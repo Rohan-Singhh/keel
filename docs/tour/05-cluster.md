@@ -53,7 +53,7 @@ engine/
 | `cmd/keellab/failover.go` | `keellab failover`: kill the leader N times, time until a new leader acknowledges a write. |
 | `sdk-ts/src/client.ts` | `request`: follow 421, move on after 503 or a network error, retry only what is safe after an unknown outcome. |
 | `dashboard/src/state/lab.ts` | Pure functions: `labStatus`, `leaderStory`, `cardState`. |
-| `dashboard/src/components/LabNodeCards.tsx` | The three cards, the buttons, and the amber rail that slides to the new leader. |
+| `dashboard/src/components/LabNodeCards.tsx` | The three cards on the navy band, the buttons, and the amber edge that marks the leader's card (it glows briefly when a new leader takes over). |
 
 ## Reading order
 
