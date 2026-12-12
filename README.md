@@ -2,6 +2,10 @@
 
 A durable job queue and workflow engine, written from scratch in Go, with its own Raft, a TypeScript SDK and a live control room.
 
+https://github.com/user-attachments/assets/16954e45-d245-4484-94f1-8a4390b03cab
+
+A two-minute walkthrough: one order through the shop, the leader killed under load, then Verify counts what was lost (nothing) and what ran twice (nothing).
+
 Apps hand Keel work ("charge this card, then reserve stock, then send the email"). Keel writes every step to its own log on disk before doing it, replicates the log to three nodes, hands the work to workers, retries failures, and resumes from the exact step where it stopped after a crash or a lost leader. It exists to learn how systems like Kafka (the log), SQS (the queue), Temporal (the workflows) and etcd (the replication) keep their promises, by building a small one and then trying to break it: 70,000 orders through six chaos runs that kill and cut nodes and kill workers, with no order lost and no side effect done twice. Delivery is at-least-once; with the idempotency key every job carries, a handler makes each effect happen once (at-least-once + idempotency = effectively-once).
 
 Keel is a learning project, not meant for production use. What it does not do: [docs/LIMITS.md](docs/LIMITS.md).
