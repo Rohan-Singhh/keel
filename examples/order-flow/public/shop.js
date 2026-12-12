@@ -9,6 +9,11 @@ const list = document.getElementById("order-list");
 const empty = document.getElementById("empty");
 const ordersError = document.getElementById("orders-error");
 
+// Paths are relative so the page also works under keellab's /shop/ proxy
+// (the public demo exposes only keellab's port). There the control room is
+// the same origin's root.
+if (location.pathname.startsWith("/shop/")) document.getElementById("control-room").href = "/";
+
 // The control room runs on port 5173 of the same machine (npm run demo and
 // npm run demo:one both put it there).
 document.getElementById("control-room").href = `${location.protocol}//${location.hostname}:5173/`;
@@ -63,7 +68,7 @@ form.addEventListener("submit", async (event) => {
     );
   }, RETRYING_AFTER_MS);
   try {
-    const res = await fetch("/orders", {
+    const res = await fetch("orders", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ outOfStock }),
@@ -76,6 +81,8 @@ form.addEventListener("submit", async (event) => {
         "Order saved, not confirmed yet",
         `The cluster did not answer within 15 seconds, so order ${body.orderId} may or may not go through. If it does, it appears below; nothing is charged twice.`,
       );
+    } else if (res.status === 429) {
+      show("error", "Order not placed", body.error || "Too many orders at once. Try again in a moment.");
     } else if (!res.ok) {
       throw new Error(body.error || `the shop server answered ${res.status}`);
     } else {
@@ -148,7 +155,7 @@ async function refresh() {
   if (refreshing) return; // one request at a time, however slow
   refreshing = true;
   try {
-    const res = await fetch("/orders");
+    const res = await fetch("orders");
     if (!res.ok) throw new Error(String(res.status));
     const { orders } = await res.json();
     ordersError.hidden = true;
