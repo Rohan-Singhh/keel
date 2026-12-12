@@ -248,3 +248,13 @@ Only keellab's port needs to be reachable: the nodes and the order app stay on 1
 - A load run stops after 60 s, and a rate above 50 orders a second is lowered to 50.
 
 `keellab demo` also takes `-base-port` (7070) and `-app-port` (3000), and `keellab build -root .` runs only the build step.
+
+### Hosted on GitHub Codespaces
+
+The repository has a dev container (`.devcontainer/`) with Go and Node 24, so the demo runs in a codespace and its control room port can be shared as a public link. A codespace shuts down after its idle timeout, and visitors on the forwarded port do not keep it awake, so bring it back with one command from your own machine (needs the GitHub CLI with the `codespace` scope):
+
+```sh
+npm run wake
+```
+
+It starts the codespace, pulls `main`, starts the demo in public mode if it is not running (`scripts/codespace-demo.sh`), makes port 5173 public and waits until the link answers.
