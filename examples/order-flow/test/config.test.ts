@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { config, watchParent } from "../src/config.js";
+import { config, loadLimits, watchParent } from "../src/config.js";
 
 describe("config", () => {
   it("reads one node from KEEL_URL", () => {
@@ -30,5 +30,19 @@ describe("watchParent", () => {
     await new Promise((r) => setTimeout(r, 50));
     clearInterval(dead);
     expect(gone).toBeGreaterThan(0);
+  });
+});
+
+describe("loadLimits", () => {
+  it("reads LOAD_MAX_SECONDS and LOAD_MAX_RATE", () => {
+    expect(loadLimits({ LOAD_MAX_SECONDS: "60", LOAD_MAX_RATE: "50" })).toEqual({ maxSeconds: 60, maxPerSecond: 50 });
+  });
+
+  it("caps nothing when they are unset", () => {
+    expect(loadLimits({})).toEqual({ maxSeconds: 0, maxPerSecond: 0 });
+  });
+
+  it("refuses a value that is not a whole number", () => {
+    expect(() => loadLimits({ LOAD_MAX_RATE: "fast" })).toThrow(/LOAD_MAX_RATE/);
   });
 });

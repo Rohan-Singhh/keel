@@ -1,6 +1,7 @@
 // Settings from environment variables, shared by the app and the workers.
 
 import { join, resolve } from "node:path";
+import type { LoadLimits } from "./load.js";
 
 export interface Config {
   /** Every Keel node: KEEL_URLS (comma separated, a cluster) or KEEL_URL (one node). */
@@ -21,6 +22,14 @@ export function config(env: NodeJS.ProcessEnv = process.env): Config {
     effectsPath: join(dataDir, "effects.jsonl"),
     ordersPath: join(dataDir, "orders.jsonl"),
   };
+}
+
+/**
+ * Caps on a load run: LOAD_MAX_SECONDS and LOAD_MAX_RATE (orders a second).
+ * Unset or 0: no cap. keellab demo -public sets both.
+ */
+export function loadLimits(env: NodeJS.ProcessEnv = process.env): LoadLimits {
+  return { maxSeconds: envInt(env, "LOAD_MAX_SECONDS", 0), maxPerSecond: envInt(env, "LOAD_MAX_RATE", 0) };
 }
 
 /** A whole number from env, or the default. */

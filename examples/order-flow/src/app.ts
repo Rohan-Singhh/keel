@@ -2,12 +2,14 @@
 //
 //   KEEL_URL=http://127.0.0.1:7070 (or KEEL_URLS=url1,url2,url3 for a cluster) PORT=3000 DATA_DIR=data/order-flow node dist/app.js
 //
+// LOAD_MAX_SECONDS and LOAD_MAX_RATE cap each load run (the public demo sets them).
+//
 // Prints "order-flow app listening on http://HOST:PORT" once the port is
 // open (PORT=0 picks a free one).
 
 import { fileURLToPath } from "node:url";
 import { KeelClient } from "@keel/sdk";
-import { config, envInt, watchParent } from "./config.js";
+import { config, envInt, loadLimits, watchParent } from "./config.js";
 import { LoadGenerator } from "./load.js";
 import { OrdersLog } from "./orders.js";
 import { createApp } from "./server.js";
@@ -16,7 +18,7 @@ import { placeOrder } from "./shop.js";
 const cfg = config();
 const client = new KeelClient({ urls: cfg.keelUrls });
 const orders = new OrdersLog(cfg.ordersPath);
-const load = new LoadGenerator((p) => placeOrder(client, orders, p));
+const load = new LoadGenerator((p) => placeOrder(client, orders, p), loadLimits());
 const server = createApp({
   client,
   orders,
