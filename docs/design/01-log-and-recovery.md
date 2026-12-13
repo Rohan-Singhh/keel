@@ -35,13 +35,16 @@ data/wal/
 Segment file:
 
 ```
-header   8 bytes  magic "KEELWAL1"
+header   8 bytes  magic "KEELWAL2"
          8 bytes  index of first record (uint64, little endian)
 records  repeated:
          4 bytes  payload length N (uint32, little endian), 1 <= N <= 16 MiB
          4 bytes  CRC-32C of the payload
+         4 bytes  CRC-32C of the 8 bytes above
          N bytes  payload
 ```
+
+The header has its own checksum because recovery reads the length to tell a torn write from damage. (Changed after the code review of 2026-12-13: format `KEELWAL1` had no header checksum, so a damaged length that pointed past the end of the file read as a torn tail, and `Open` cut every acknowledged record after it. A `KEELWAL1` segment is now refused with a message that says so.)
 
 A record's index is not stored; it is the segment's first index plus the record's position. Indexes start at 1 and have no gaps.
 

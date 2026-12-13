@@ -95,3 +95,13 @@ func TestReadRecordHugeLength(t *testing.T) {
 		t.Fatalf("err = %v, want errCorrupt", err)
 	}
 }
+
+// A damaged length is caught by the header checksum, whatever it claims.
+func TestReadRecordDamagedLength(t *testing.T) {
+	framed := appendRecord(nil, []byte("hello"))
+	framed[0]++ // claims 6 bytes; the payload checksum alone would only fail on short data
+	_, _, err := readRecord(bytes.NewReader(append(framed, 'x')), nil)
+	if !errors.Is(err, errCorrupt) {
+		t.Fatalf("err = %v, want errCorrupt", err)
+	}
+}

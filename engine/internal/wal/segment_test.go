@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -101,5 +102,22 @@ func TestScanSegmentShortHeader(t *testing.T) {
 	}
 	if _, err := scanSegment(path, 1, nil); !errors.Is(err, errBadHeader) {
 		t.Fatalf("err = %v, want errBadHeader", err)
+	}
+}
+
+// A segment in the old format (no header checksum) is refused with a
+// message that says why, not read with the wrong record layout.
+func TestOldFormatSegmentIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	hdr := make([]byte, segmentHeaderSize)
+	copy(hdr, magicV1)
+	hdr[8] = 1
+	old := append(hdr, 5, 0, 0, 0, 1, 2, 3, 4, 'h', 'e', 'l', 'l', 'o') // a record in the old layout
+	if err := os.WriteFile(filepath.Join(dir, segmentName(1)), old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Open(dir, Options{})
+	if err == nil || !strings.Contains(err.Error(), "older format") {
+		t.Fatalf("Open: err = %v, want an older-format error", err)
 	}
 }

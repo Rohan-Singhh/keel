@@ -13,14 +13,15 @@ import (
 
 // A segment file:
 //
-//	8 bytes  magic "KEELWAL1"
+//	8 bytes  magic "KEELWAL2" (KEELWAL1 had no header checksum)
 //	8 bytes  index of the first record in this file (uint64, little endian)
 //	records, back to back
 //
 // A record's index is not stored: it is the segment's first index plus the
 // record's position in the file.
 const (
-	magic             = "KEELWAL1"
+	magic             = "KEELWAL2"
+	magicV1           = "KEELWAL1"
 	segmentHeaderSize = 16
 	segmentExt        = ".wal"
 	segmentDigits     = 20 // enough for any uint64, so names sort in index order
@@ -98,7 +99,10 @@ type scanResult struct {
 // so one flipped byte in the middle silently dropped acknowledged records,
 // and on a cluster a node could forget entries it had promised the leader.
 // Second review fix: a bad last record followed only by zeros was then
-// refused, though it is the torn tail of a batch never acknowledged.)
+// refused, though it is the torn tail of a batch never acknowledged.
+// Third: the length is read only from a header that passes its own
+// checksum; a damaged length that pointed past the end of the file used to
+// read as torn, and cut every record after it.)
 func tornAt(f *os.File, off int64) (bool, error) {
 	st, err := f.Stat()
 	if err != nil {
@@ -114,6 +118,13 @@ func tornAt(f *os.File, off int64) (bool, error) {
 	}
 	length := int64(binary.LittleEndian.Uint32(hdr[0:4]))
 	switch {
+	case !headerOK(hdr[:]):
+		// The length is not to be trusted, so it cannot say where the
+		// record ends. A header only partly written is followed by
+		// nothing, or by zeros: the payload never landed, so the record
+		// was never acknowledged. Anything else after it is damage. (A
+		// header of zeros fails its checksum too, and lands here.)
+		return allZero(f, off+headerSize, size)
 	case length == 0:
 		zeros, err := allZero(f, off, size)
 		if err != nil {
@@ -168,6 +179,9 @@ func scanSegment(path string, wantFirst uint64, fn func(index uint64, payload []
 	var hdr [segmentHeaderSize]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
 		return scanResult{}, fmt.Errorf("%w: %s: too short", errBadHeader, filepath.Base(path))
+	}
+	if string(hdr[:8]) == magicV1 {
+		return scanResult{}, fmt.Errorf("%w: %s: written by an older format (KEELWAL1); start from empty data", errBadHeader, filepath.Base(path))
 	}
 	if string(hdr[:8]) != magic {
 		return scanResult{}, fmt.Errorf("%w: %s: wrong magic", errBadHeader, filepath.Base(path))
