@@ -174,6 +174,25 @@ func TestNackDeadListAndRequeue(t *testing.T) {
 	}
 }
 
+// A requeue that names the attempt the job died at is safe to repeat: the
+// repeat answers 200 with the job and changes nothing.
+func TestRequeueWithAttemptIsSafeToRepeat(t *testing.T) {
+	ts := newTestServer(t)
+	id := submitJob(t, ts, `{"queue":"q","max_attempts":1}`).ID
+	call(t, ts, "POST", "/v1/queues/q/lease", `{"worker":"w"}`)
+	call(t, ts, "POST", "/v1/jobs/"+id+"/nack", `{"attempt":1,"error":"card declined"}`)
+
+	for i := 0; i < 2; i++ {
+		code, env := call(t, ts, "POST", "/v1/jobs/"+id+"/requeue", `{"attempt":1}`)
+		if code != 200 || env.Job.Status != "pending" || env.Job.AttemptBase != 1 {
+			t.Fatalf("requeue %d: %d %+v", i+1, code, env)
+		}
+	}
+	if code, env := call(t, ts, "POST", "/v1/jobs/"+id+"/requeue", `{"attempt":-1}`); code != 400 {
+		t.Fatalf("negative attempt: %d %+v", code, env)
+	}
+}
+
 func TestHeartbeat(t *testing.T) {
 	ts := newTestServer(t)
 	id := submitJob(t, ts, `{"queue":"q","payload":{"big":"x"}}`).ID

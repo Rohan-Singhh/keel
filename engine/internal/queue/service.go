@@ -182,8 +182,14 @@ func (s *Service) Heartbeat(id string, attempt int, leaseMs int64) (store.Job, e
 }
 
 // Requeue moves a dead job back to pending with a fresh set of attempts.
-func (s *Service) Requeue(id string) (store.Job, error) {
-	r, err := s.commit(store.Event{Type: store.EventJobRequeued, ID: id, At: s.now()})
+// attempt is the attempt the job died at (its attempt in the dead list):
+// with it, a repeat of the same requeue changes nothing. 0 requeues
+// whatever death is current, and is not safe to repeat.
+func (s *Service) Requeue(id string, attempt int) (store.Job, error) {
+	if attempt < 0 {
+		return store.Job{}, invalid("attempt must be the attempt the job died at, or 0")
+	}
+	r, err := s.commit(store.Event{Type: store.EventJobRequeued, ID: id, At: s.now(), Attempt: attempt})
 	return r.Job, err
 }
 

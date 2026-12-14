@@ -137,7 +137,7 @@ worker.start();
 // later: await worker.stop();  // finishes running jobs first
 ```
 
-The worker leases jobs (long poll), heartbeats every `leaseMs / 3`, acks what the handler returns and nacks what it throws. After `maxAttempts` failures the job moves to the dead-letter list (`client.dead(queue)`, `client.requeue(id)`).
+The worker leases jobs (long poll), heartbeats every `leaseMs / 3`, acks what the handler returns and nacks what it throws. After `maxAttempts` failures the job moves to the dead-letter list (`client.dead(queue)`, `client.requeue(id, job.attempt)`: with the attempt it died at, a repeated requeue changes nothing).
 
 ### Workflows
 

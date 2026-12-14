@@ -46,10 +46,12 @@ export interface ClientOptions {
 /**
  * Whether a request may be sent again when its outcome is unknown (the
  * connection dropped after it was sent, or `500 commit_failed`). Safe:
- * reads, ack, nack, heartbeat, requeue (a repeat gets a lease or state
- * error, never a second effect), and submit / startWorkflow with an
- * idempotency key. Not safe: submit / startWorkflow without a key (a
- * second job), lease (jobs handed to nobody).
+ * reads, ack, nack, heartbeat (a repeat gets a lease or state error, never
+ * a second effect), requeue with the attempt the job died at (a repeat
+ * changes nothing), and submit / startWorkflow with an idempotency key.
+ * Not safe: submit / startWorkflow without a key (a second job), lease
+ * (jobs handed to nobody), requeue without an attempt (if the job ran and
+ * died again in between, a repeat would requeue it a second time).
  */
 type Repeat = "safe" | "unsafe";
 
@@ -172,9 +174,17 @@ export class KeelClient {
     return this.jobCall(id, "heartbeat", { attempt, lease_ms: leaseMs });
   }
 
-  /** Moves a dead job back to pending with a fresh set of attempts. */
-  async requeue(id: string): Promise<Job> {
-    return this.jobCall(id, "requeue");
+  /**
+   * Moves a dead job back to pending with a fresh set of attempts. Pass the
+   * attempt the job died at (`job.attempt` from {@link dead}): then the call
+   * is retried safely after an unknown outcome, and a repeat changes
+   * nothing. Without it, an unknown outcome is thrown, not retried.
+   */
+  async requeue(id: string, attempt?: number): Promise<Job> {
+    if (attempt === undefined) {
+      return this.jobCall(id, "requeue", undefined, "unsafe");
+    }
+    return this.jobCall(id, "requeue", { attempt });
   }
 
   /** Up to 100 dead jobs of a queue, oldest first. */
@@ -227,8 +237,8 @@ export class KeelClient {
     return toStats(await this.request<WireStats>("GET", "/v1/stats"));
   }
 
-  private async jobCall(id: string, action: string, body?: object): Promise<Job> {
-    const res = await this.request<{ job: WireJob }>("POST", `/v1/jobs/${encodeURIComponent(id)}/${action}`, body);
+  private async jobCall(id: string, action: string, body?: object, repeat: Repeat = "safe"): Promise<Job> {
+    const res = await this.request<{ job: WireJob }>("POST", `/v1/jobs/${encodeURIComponent(id)}/${action}`, body, repeat);
     return toJob(res.job);
   }
 

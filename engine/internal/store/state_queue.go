@@ -205,12 +205,21 @@ func (j *Job) outOfAttempts() bool { return j.Attempt-j.AttemptBase >= j.MaxAtte
 // stage 2 first did) let the next lease reuse attempt 1, and a stale ack
 // with attempt 1 was accepted. Raising AttemptBase gives the fresh budget
 // instead.
+//
+// e.Attempt, if set, names the attempt the job died at, and makes the
+// requeue safe to repeat: once the job was requeued at or after that
+// attempt, a repeat changes nothing and answers with the job as it is. A
+// requeue without it (the stage 2 form) acts on whatever death is current,
+// so a repeat after the job died again would requeue it a second time.
 func (s *State) requeue(e Event) Result {
 	j, ok := s.jobs[e.ID]
 	if !ok {
 		return Result{Err: ErrNotFound}
 	}
-	if j.Status != StatusDead {
+	if e.Attempt > 0 && j.AttemptBase >= e.Attempt {
+		return result(j, nil) // this death was already requeued
+	}
+	if j.Status != StatusDead || (e.Attempt > 0 && j.Attempt != e.Attempt) {
 		return result(j, ErrNotDead)
 	}
 	j.Status = StatusPending
