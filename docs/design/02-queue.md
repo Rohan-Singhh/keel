@@ -165,6 +165,6 @@ Per decisions section 4. `KeelClient` wraps every endpoint and throws `KeelError
 - **`Stats` and `Dead` scan all jobs.** Fine for thousands, slow for millions.
 - **Idempotency keys never expire**, and neither do finished jobs: memory grows with every job ever submitted until snapshots and retention exist.
 - **Expired jobs on their last attempt go dead lazily**, at the next lease request on their queue. Until then they show as `leased` with a past `lease_until`.
-- **`at` is not monotonic across the log.** Two commits read the clock, then race to the log; the later record can carry the earlier time. Apply only compares within one event, so this is safe, but `at` is not a total order.
+- **`at` is only nearly monotonic across the log.** Two commits read the clock, then race to the log; the later record can carry a slightly earlier time. Apply compares an event's time with times earlier events wrote, so a commit is never stamped earlier than the latest time already applied (`Store.stamp`, after the review of 2026-12-15; this line used to say Apply only compares within one event, which was wrong).
 - **No attempt history.** A job keeps its current attempt and last error; earlier attempts are only in the log (`keelctl log dump`).
 - **No authentication.** Anyone who can reach the port can submit, ack or requeue.

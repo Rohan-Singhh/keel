@@ -25,7 +25,7 @@ Keel is a learning project. These limits are known and deliberate. Each says wha
 - **Stats and the dead-letter list scan every job.** Fine for thousands, slow for millions.
 - **Nothing is ever forgotten.** Finished jobs and idempotency keys stay in memory and in the log forever; memory grows with every job submitted. *Fix:* snapshots plus a retention rule.
 - **No attempt history.** A job keeps its current attempt and last error only. Earlier attempts are in the log (`keelctl log dump`), not in the API.
-- **`at` is not monotonic across the log.** Each commit reads the clock before racing to the log. Safe, because Apply compares times only within one event, but log order is not time order.
+- **`at` is only nearly monotonic across the log.** Apply does compare an event's time with times earlier events wrote (`lease_until`, `available_at`, `fire_at`), often on another leader's clock. (Until the review of 2026-12-15 this entry said Apply compares times only within one event; that was wrong.) So a commit is never stamped earlier than the latest time applied or stamped on its node, and a clock that is behind cannot pull time back (`Store.stamp`). Commits in flight together can still reach the log a few milliseconds out of order. A clock that is *ahead* is used as it is: see stage 5.
 - **A lease request cut off mid-flight can lease jobs nobody sees.** If the client disconnects (or `worker.stop()` aborts the long poll) after the node committed the lease, those jobs wait for their lease to expire.
 - **The SDK does not retry a keyless submit or a lease after an unknown outcome** (stage 5 added retries for everything else). The caller gets the error and must decide.
 - **Nack messages are cut to 4 KiB.**

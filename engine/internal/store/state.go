@@ -93,6 +93,8 @@ type State struct {
 	workflows map[string]*Workflow
 	wfKeys    map[nameKey]string // workflow idempotency key -> workflow id
 	timers    map[string]int64   // workflow id -> fire_at of its sleeping step
+
+	lastAt int64 // the latest event time applied: the floor for new events
 }
 
 // NewState returns an empty state.
@@ -111,6 +113,9 @@ func NewState() *State {
 // Apply changes the state for one event and reports what happened. The
 // rules for each event are in state_queue.go.
 func (s *State) Apply(e Event) Result {
+	if e.At > s.lastAt {
+		s.lastAt = e.At
+	}
 	switch e.Type {
 	case EventJobSubmitted:
 		return s.submit(e)

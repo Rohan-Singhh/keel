@@ -231,3 +231,34 @@ func TestWorkflowContinuesAfterReopen(t *testing.T) {
 		t.Fatalf("counts %v", c)
 	}
 }
+
+// Review fix: a leader whose clock is behind the last one's stamped events
+// with earlier times than state already held, so leases, retries and
+// timers it set ran on a clock that had jumped back. A commit is never
+// stamped earlier than the latest time applied, on this node or replayed
+// from the log; times derived from the caller's clock (available_at,
+// retry_at) move with it, so delays keep their length.
+func TestCommitNeverStampsEarlierThanApplied(t *testing.T) {
+	dir := t.TempDir()
+	s := mustOpenStore(t, dir, fastOpts)
+	mustCommit(t, s, submit("j1", 1000))
+
+	late := submit("j2", 500) // a clock 500 ms behind
+	late.AvailableAt = 700    // a 200 ms delay on that clock
+	r := mustCommit(t, s, late)
+	if r.Job.SubmittedAt != 1000 || r.Job.AvailableAt != 1200 {
+		t.Fatalf("j2 stamped at %d, available at %d; want 1000 and 1200", r.Job.SubmittedAt, r.Job.AvailableAt)
+	}
+	s.Close()
+
+	// The floor survives a restart: it is rebuilt by replay.
+	s = mustOpenStore(t, dir, fastOpts)
+	defer s.Close()
+	if r := mustCommit(t, s, submit("j3", 400)); r.Job.SubmittedAt != 1000 {
+		t.Fatalf("after reopen, j3 stamped at %d, want 1000", r.Job.SubmittedAt)
+	}
+	// A clock ahead is used as it is.
+	if r := mustCommit(t, s, submit("j4", 5000)); r.Job.SubmittedAt != 5000 {
+		t.Fatalf("j4 stamped at %d, want 5000", r.Job.SubmittedAt)
+	}
+}
