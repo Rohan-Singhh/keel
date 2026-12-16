@@ -95,6 +95,10 @@ type State struct {
 	timers    map[string]int64   // workflow id -> fire_at of its sleeping step
 
 	lastAt int64 // the latest event time applied: the floor for new events
+
+	// renewLeases: a leader's no-op was applied, so the next event is the
+	// first of a new term, stamped on the new leader's clock.
+	renewLeases bool
 }
 
 // NewState returns an empty state.
@@ -115,6 +119,10 @@ func NewState() *State {
 func (s *State) Apply(e Event) Result {
 	if e.At > s.lastAt {
 		s.lastAt = e.At
+	}
+	if s.renewLeases {
+		s.renewLeases = false
+		s.renewAll(e.At)
 	}
 	switch e.Type {
 	case EventJobSubmitted:

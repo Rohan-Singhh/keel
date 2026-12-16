@@ -53,7 +53,9 @@ func (s *Store) commitReplicated(payload []byte) (Result, error) {
 
 // ApplyEntry applies committed log entry index. The replicator calls it
 // once per entry, in index order, from one goroutine. Empty data is a
-// leader's no-op: it moves the applied index and nothing else.
+// leader's no-op: it moves the applied index, publishes nothing, and makes
+// the next event renew every live lease on the new leader's clock
+// (State.renewAll).
 //
 // An entry that does not decode changes nothing and gets a Result with
 // Err set: every node sees the same bytes, so every node does the same.
@@ -71,6 +73,7 @@ func (s *Store) ApplyEntry(index uint64, data []byte) any {
 	}
 	s.applied = index
 	if len(data) == 0 {
+		s.state.TermStarted()
 		return Result{}
 	}
 	if decodeErr != nil {

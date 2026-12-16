@@ -112,6 +112,31 @@ func (s *State) lease(e Event) Result {
 	return r
 }
 
+// TermStarted records that a leader's no-op was applied: the next event
+// renews every live lease (renewAll).
+func (s *State) TermStarted() { s.renewLeases = true }
+
+// renewAll gives every leased job at least a full lease from at, the time
+// of the first event of a new term, on the new leader's clock.
+//
+// Lease ends are times on the clock of the leader that granted them. A new
+// leader whose clock is ahead would read live leases as run out and hand
+// those jobs to a second worker while the first still runs them; one whose
+// clock is behind is already covered by Store.stamp. Renewing at the start
+// of each term measures every lease on the clock that will judge it. The
+// cost: a job whose worker died waits up to one extra lease per failover.
+// Every node applies the same no-op and the same next event, so every node
+// renews the same leases to the same ends.
+func (s *State) renewAll(at int64) {
+	for _, jobs := range s.open {
+		for _, j := range jobs {
+			if j.Status == StatusLeased && j.LeaseUntil < at+j.LeaseMs {
+				j.LeaseUntil = at + j.LeaseMs
+			}
+		}
+	}
+}
+
 // holder returns the job if e still holds its lease: the job is leased, the
 // attempt matches and the lease has not run out at e.At.
 func (s *State) holder(e Event) (*Job, error) {
