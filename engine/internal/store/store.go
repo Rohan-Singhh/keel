@@ -24,6 +24,7 @@ type Store struct {
 	turn    *sync.Cond // signalled each time applied grows
 	state   *State
 	applied uint64 // index of the last event applied to state
+	issued  int64  // the latest event time this store has stamped
 	subs    map[*Subscription]struct{}
 	closed  bool
 }
@@ -61,6 +62,7 @@ func Open(dir string, opts Options) (*Store, error) {
 // Result.Err means the event is durable but changed nothing, for example
 // acking a job that does not exist.
 func (s *Store) Commit(e Event) (Result, error) {
+	s.stamp(&e)
 	payload, err := e.Encode()
 	if err != nil {
 		return Result{}, err
@@ -93,6 +95,32 @@ func (s *Store) Commit(e Event) (Result, error) {
 	// never blocks (see subscribe.go).
 	s.publish(Change{Index: index, Event: logged, Result: r})
 	return r, nil
+}
+
+// stamp moves e's time forward to the latest time applied or stamped here,
+// if the caller's clock is behind it. Apply compares an event's time with
+// times earlier events wrote (lease_until, available_at, fire_at), often on
+// another leader's clock; a clock that jumped back would stretch every one
+// of them. Times the caller derived from its clock (available_at,
+// retry_at) move by the same amount, so delays keep their length.
+//
+// Commits in flight together can still reach the log a few milliseconds
+// out of time order; no commit is stamped earlier than what was already
+// applied. A clock that is ahead is not caught here (see LIMITS.md).
+func (s *Store) stamp(e *Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	floor := max(s.issued, s.state.lastAt)
+	if d := floor - e.At; d > 0 {
+		e.At = floor
+		if e.AvailableAt != 0 {
+			e.AvailableAt += d
+		}
+		if e.RetryAt != 0 {
+			e.RetryAt += d
+		}
+	}
+	s.issued = max(s.issued, e.At)
 }
 
 // Job returns a copy of one job.

@@ -34,6 +34,12 @@ func requeue(id string, at int64) Event {
 	return Event{Type: EventJobRequeued, ID: id, At: at}
 }
 
+func requeueAt(id string, attempt int, at int64) Event {
+	e := requeue(id, at)
+	e.Attempt = attempt
+	return e
+}
+
 func ids(jobs []Job) []string {
 	out := []string{}
 	for _, j := range jobs {
@@ -335,5 +341,43 @@ func TestRequeueNeverReusesALeaseToken(t *testing.T) {
 	// B has a fresh budget of max_attempts (1): its nack buries the job.
 	if r := s.Apply(nack("j1", 2, 0, 320)); r.Err != nil || r.Job.Status != StatusDead {
 		t.Fatalf("B's nack: %+v", r)
+	}
+}
+
+// Review fix: a requeue whose answer was lost used to be retried as safe,
+// but a repeat after the job had run and died again requeued it a second
+// time, with a second fresh set of attempts. A requeue that names the
+// attempt the job died at does that requeue once: a repeat is answered
+// with the job as it is now, and changes nothing.
+func TestRequeueOfAnAttemptHappensOnce(t *testing.T) {
+	s := NewState()
+	e := submit("j1", 0)
+	e.MaxAttempts = 1
+	s.Apply(e)
+	s.Apply(leaseReq("q", 1, 100, 0))
+	s.Apply(nack("j1", 1, 0, 10)) // dead at attempt 1
+
+	if r := s.Apply(requeueAt("j1", 1, 20)); r.Err != nil || r.Job.Status != StatusPending || r.Job.AttemptBase != 1 {
+		t.Fatalf("requeue of attempt 1: %+v", r)
+	}
+	// The answer is lost; meanwhile the job runs again and dies at attempt 2.
+	s.Apply(leaseReq("q", 1, 100, 30))
+	s.Apply(nack("j1", 2, 0, 40))
+
+	// The client repeats its requeue of attempt 1: already done, no change.
+	r := s.Apply(requeueAt("j1", 1, 50))
+	if r.Err != nil || r.Job.Status != StatusDead || r.Job.Attempt != 2 || r.Job.AttemptBase != 1 {
+		t.Fatalf("repeated requeue of attempt 1: %+v", r)
+	}
+	// An attempt the job did not die at is refused.
+	if r := s.Apply(requeueAt("j1", 3, 60)); !errors.Is(r.Err, ErrNotDead) {
+		t.Fatalf("requeue of attempt 3: %+v", r)
+	}
+	// Requeueing the new death works, once.
+	if r := s.Apply(requeueAt("j1", 2, 70)); r.Err != nil || r.Job.Status != StatusPending || r.Job.AttemptBase != 2 {
+		t.Fatalf("requeue of attempt 2: %+v", r)
+	}
+	if r := s.Apply(requeueAt("j1", 2, 80)); r.Err != nil || r.Job.Status != StatusPending || r.Job.AttemptBase != 2 {
+		t.Fatalf("repeated requeue of attempt 2: %+v", r)
 	}
 }

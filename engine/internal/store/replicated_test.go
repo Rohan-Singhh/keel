@@ -38,6 +38,7 @@ func (f *fakeLog) noop() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.last++
+	f.saved = append(f.saved, nil) // saved[i] is entry i+1
 	f.s.ApplyEntry(f.last, nil)
 }
 
@@ -131,5 +132,46 @@ func TestReplicatedCommitAfterClose(t *testing.T) {
 	s.Close()
 	if _, err := s.Commit(submit("j1", 1)); err == nil {
 		t.Fatal("Commit after Close must fail")
+	}
+}
+
+// Review fix: a new leader whose clock is ahead used to read every lease
+// the old leader granted as expired, and hand those jobs to a second worker
+// while the first was still running them. The first event after a
+// leader's no-op now renews every live lease on the new leader's clock, on
+// every node alike, before that event's own rules run.
+func TestNewTermRenewsLeasesOnTheNewLeadersClock(t *testing.T) {
+	s, f := newReplicated(t)
+	f.noop()
+	mustCommit(t, s, submit("j1", 1000))
+	mustCommit(t, s, leaseReq("q", 1, 5000, 1000)) // until 6000 on the old clock
+
+	f.noop() // a new leader, its clock 20 s ahead
+	if r := mustCommit(t, s, leaseReq("q", 1, 5000, 21000)); len(r.Jobs) != 0 {
+		t.Fatalf("new leader handed out a job still leased: %+v", r.Jobs)
+	}
+	j, _ := s.Job("j1")
+	if j.Attempt != 1 || j.LeaseUntil != 26000 {
+		t.Fatalf("j1 after the new term: attempt %d, lease until %d; want 1 and 26000", j.Attempt, j.LeaseUntil)
+	}
+	// The first worker still holds it.
+	if r := mustCommit(t, s, heartbeat("j1", 1, 5000, 21500)); r.Err != nil {
+		t.Fatalf("heartbeat of the first worker: %v", r.Err)
+	}
+	// Only once: a later event of the same term does not renew again.
+	if r := mustCommit(t, s, leaseReq("q", 1, 5000, 40000)); len(r.Jobs) != 1 || r.Jobs[0].Attempt != 2 {
+		t.Fatalf("lease after the renewed lease ran out: %+v", r.Jobs)
+	}
+
+	// A follower replaying the same entries reaches the same state.
+	follower := NewReplicated()
+	defer follower.Close()
+	for i, data := range f.saved {
+		follower.ApplyEntry(uint64(i+1), data)
+	}
+	lj, _ := s.Job("j1")
+	fj, _ := follower.Job("j1")
+	if lj.Attempt != fj.Attempt || lj.LeaseUntil != fj.LeaseUntil {
+		t.Fatalf("follower %+v, leader %+v", fj, lj)
 	}
 }

@@ -55,6 +55,8 @@ Every event carries `t` (type), `id` and `at` (Unix ms, set by the caller). Stor
 
 **Why requeue never lowers `attempt`.** The first version reset it to 0. Then the next lease was attempt 1 again, and a worker that had hung on the *old* attempt 1 could ack the new run: the token was reused, so the fence failed. Found in the stage 2 review; fixed with `attempt_base`. `TestRequeueNeverReusesALeaseToken` is the regression test.
 
+**Why requeue names an attempt.** A requeue whose answer is lost must be safe to send again, but the job may have run and died again in between; a plain repeat would then requeue it a second time, with a second fresh budget. So `job_requeued` may carry `attempt`, the attempt the job died at (its `attempt` in the dead list): if the job was already requeued at or after it (`attempt_base >= attempt`) the event changes nothing and answers with the job; if the job is not dead at that attempt it is `409 not_dead`. Without `attempt` it acts on the current death, as before, and the SDK does not repeat it. (Changed after the code review of 2026-12-14; `TestRequeueOfAnAttemptHappensOnce`.)
+
 **Lease check** (ack, nack, heartbeat): the job exists (`not found`), is `leased`, its `attempt` equals the event's `attempt`, and `lease_until > at`. Anything else is `lease lost`. One exception keeps client retries safe: acking a job that is already `done` with the same attempt returns the job unchanged instead of an error (the first ack landed, the reply was lost).
 
 **Ready time** of an open job: `available_at` if `pending`, `lease_until` if `leased`. A job is available when its ready time `<= at`. Sorting by ready time then id is a total order (ids are unique), so Go's random map order cannot leak into the result.
@@ -113,7 +115,7 @@ Standard library `net/http` with Go 1.22 method patterns. JSON in and out; unkno
 | `POST /v1/jobs/{id}/ack` | `attempt, result?` | `{job}` |
 | `POST /v1/jobs/{id}/nack` | `attempt, error?` | `{job}` |
 | `POST /v1/jobs/{id}/heartbeat` | `attempt, lease_ms?` | `{job}` |
-| `POST /v1/jobs/{id}/requeue` | | `{job}` (addition, P1) |
+| `POST /v1/jobs/{id}/requeue` | `{attempt?}` | `{job}` (addition, P1) |
 | `GET /v1/queues/{queue}/dead` | | `{jobs: [...]}` up to 100 (addition, P1) |
 | `GET /v1/stats` | | counts per queue and status, dead total, log indexes |
 | `GET /v1/events` | | Server-Sent Events, one `data:` line per applied event; `event: resync` after drops |
@@ -163,6 +165,6 @@ Per decisions section 4. `KeelClient` wraps every endpoint and throws `KeelError
 - **`Stats` and `Dead` scan all jobs.** Fine for thousands, slow for millions.
 - **Idempotency keys never expire**, and neither do finished jobs: memory grows with every job ever submitted until snapshots and retention exist.
 - **Expired jobs on their last attempt go dead lazily**, at the next lease request on their queue. Until then they show as `leased` with a past `lease_until`.
-- **`at` is not monotonic across the log.** Two commits read the clock, then race to the log; the later record can carry the earlier time. Apply only compares within one event, so this is safe, but `at` is not a total order.
+- **`at` is only nearly monotonic across the log.** Two commits read the clock, then race to the log; the later record can carry a slightly earlier time. Apply compares an event's time with times earlier events wrote, so a commit is never stamped earlier than the latest time already applied (`Store.stamp`, after the review of 2026-12-15; this line used to say Apply only compares within one event, which was wrong).
 - **No attempt history.** A job keeps its current attempt and last error; earlier attempts are only in the log (`keelctl log dump`).
 - **No authentication.** Anyone who can reach the port can submit, ack or requeue.

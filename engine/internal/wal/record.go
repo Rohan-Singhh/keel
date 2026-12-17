@@ -11,8 +11,14 @@ import (
 //
 //	4 bytes  payload length N (uint32, little endian)
 //	4 bytes  CRC-32C of the payload
+//	4 bytes  CRC-32C of the 8 bytes above
 //	N bytes  payload
-const headerSize = 8
+//
+// The header has its own checksum because recovery trusts the length to
+// tell a torn write from damage. Without it, a damaged length that points
+// past the end of the file reads as a torn tail, and Open cuts every
+// acknowledged record from there on (review fix: format KEELWAL2).
+const headerSize = 12
 
 // MaxPayload is the largest payload a record may carry.
 const MaxPayload = 16 << 20
@@ -39,6 +45,7 @@ func appendRecord(dst []byte, payload []byte) []byte {
 	var hdr [headerSize]byte
 	binary.LittleEndian.PutUint32(hdr[0:4], uint32(len(payload)))
 	binary.LittleEndian.PutUint32(hdr[4:8], crc32.Checksum(payload, crcTable))
+	binary.LittleEndian.PutUint32(hdr[8:12], crc32.Checksum(hdr[0:8], crcTable))
 	dst = append(dst, hdr[:]...)
 	return append(dst, payload...)
 }
@@ -61,6 +68,9 @@ func readRecord(r io.Reader, buf []byte) (payload []byte, n int64, err error) {
 	if length == 0 {
 		return nil, 0, errTorn
 	}
+	if !headerOK(hdr[:]) {
+		return nil, 0, errCorrupt // the length cannot be trusted
+	}
 	if length > MaxPayload {
 		return nil, 0, errCorrupt // checked before allocating
 	}
@@ -77,6 +87,11 @@ func readRecord(r io.Reader, buf []byte) (payload []byte, n int64, err error) {
 		return nil, 0, errCorrupt
 	}
 	return buf, int64(headerSize) + int64(length), nil
+}
+
+// headerOK reports whether a record header matches its own checksum.
+func headerOK(hdr []byte) bool {
+	return crc32.Checksum(hdr[0:8], crcTable) == binary.LittleEndian.Uint32(hdr[8:12])
 }
 
 // shortRead classifies a failed read inside a record. Running out of bytes

@@ -224,11 +224,11 @@ func TestNackBacksOffThenDies(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].ID != j.ID {
 		t.Fatalf("Dead: %+v %v", list, err)
 	}
-	back, err := svc.Requeue(j.ID)
+	back, err := svc.Requeue(j.ID, 0)
 	if err != nil || back.Status != store.StatusPending || back.Attempt != 2 || back.AttemptBase != 2 {
 		t.Fatalf("requeue: %+v %v", back, err)
 	}
-	if _, err := svc.Requeue(j.ID); !errors.Is(err, store.ErrNotDead) {
+	if _, err := svc.Requeue(j.ID, 0); !errors.Is(err, store.ErrNotDead) {
 		t.Fatalf("requeue twice: %v", err)
 	}
 }

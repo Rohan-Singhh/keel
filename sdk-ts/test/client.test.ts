@@ -89,4 +89,20 @@ describe("KeelClient", () => {
     expect(await client.requeue(job.id)).toMatchObject({ status: "pending", attempt: 1, attemptBase: 1 });
     expect(await client.requeue(job.id).catch((e: unknown) => e)).toMatchObject({ status: 409, code: "not_dead" });
   });
+
+  it("requeues with the attempt the job died at, safely repeated", async () => {
+    const queue = freshQueue("dead");
+    const { job } = await client.submit(queue, null, { maxAttempts: 1 });
+    await client.lease(queue, { worker: "w" });
+    const dead = await client.nack(job.id, 1, "card declined");
+
+    // A repeat (as after a lost answer) changes nothing and does not throw.
+    expect(await client.requeue(job.id, dead.attempt)).toMatchObject({ status: "pending", attemptBase: 1 });
+    expect(await client.requeue(job.id, dead.attempt)).toMatchObject({ status: "pending", attemptBase: 1 });
+
+    // After it dies again, the old requeue repeated still changes nothing.
+    await client.lease(queue, { worker: "w" });
+    await client.nack(job.id, 2, "card declined again");
+    expect(await client.requeue(job.id, dead.attempt)).toMatchObject({ status: "dead", attempt: 2, attemptBase: 1 });
+  });
 });

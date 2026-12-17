@@ -386,6 +386,14 @@ func TestDamageInTheMiddleOfTheLastSegmentIsCorrupt(t *testing.T) {
 		"length of record 4 grown within the file": func(d []byte) {
 			d[segmentHeaderSize+3*rec] += 2 // claims 2 bytes of record 5
 		},
+		// A length that points past the end of the file used to read as a
+		// torn write and cut every record from there on.
+		"length of record 2 grown past the end of the file": func(d []byte) {
+			d[segmentHeaderSize+rec+2] ^= 0x10 // about 1 MiB, under MaxPayload
+		},
+		"length of the last record grown past the end of the file": func(d []byte) {
+			d[segmentHeaderSize+4*rec+2] ^= 0x10
+		},
 	}
 	for name, damage := range cases {
 		t.Run(name, func(t *testing.T) {

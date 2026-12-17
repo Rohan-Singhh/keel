@@ -55,7 +55,7 @@ func (l *Log) Read(lo, hi uint64) ([][]byte, error) {
 			return nil, fmt.Errorf("wal: read record %d: %w", index, err)
 		}
 		payload := rec[headerSize:]
-		if binary.LittleEndian.Uint32(rec[0:4]) != loc.size || crc32.Checksum(payload, crcTable) != binary.LittleEndian.Uint32(rec[4:8]) {
+		if !headerOK(rec) || binary.LittleEndian.Uint32(rec[0:4]) != loc.size || crc32.Checksum(payload, crcTable) != binary.LittleEndian.Uint32(rec[4:8]) {
 			return nil, fmt.Errorf("%w: record %d fails its checks on read", ErrCorrupt, index)
 		}
 		out = append(out, payload)

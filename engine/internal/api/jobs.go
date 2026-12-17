@@ -100,9 +100,19 @@ func (s *server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	s.answerJob(w, j, err)
 }
 
-// requeue: POST /v1/jobs/{id}/requeue. No body.
+type requeueBody struct {
+	Attempt int `json:"attempt"`
+}
+
+// requeue: POST /v1/jobs/{id}/requeue. Body {"attempt": n}, the attempt the
+// job died at, makes it safe to repeat; with no body it requeues whatever
+// death is current.
 func (s *server) requeue(w http.ResponseWriter, r *http.Request) {
-	j, err := s.Queue.Requeue(r.PathValue("id"))
+	var b requeueBody
+	if r.ContentLength != 0 && !readJSON(w, r, &b) {
+		return
+	}
+	j, err := s.Queue.Requeue(r.PathValue("id"), b.Attempt)
 	s.answerJob(w, j, err)
 }
 
